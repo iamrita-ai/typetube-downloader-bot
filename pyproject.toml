@@ -31,7 +31,7 @@ dependencies = [
 
 [project.optional-dependencies]
 assets = ["Pillow==11.0.0"]
-dev = ["pytest==8.3.4", "pytest-asyncio==0.25.0", "ruff==0.8.4", "mypy==1.14.0"]
+dev = ["pytest==9.2.0", "pytest-asyncio==0.25.0", "ruff==0.8.4", "mypy==1.14.0"]
 
 [project.urls]
 Homepage = "https://github.com/iamrita-ai/typetube-downloader-bot"
