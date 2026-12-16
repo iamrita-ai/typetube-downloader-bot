@@ -86,10 +86,11 @@ def settings_menu(kind: str, quality: str) -> InlineKeyboardMarkup:
 def owner_panel() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="📊 Stats", callback_data="own|stats")
+    builder.button(text="🧩 Engines", callback_data="own|engines")
     builder.button(text="🧵 Jobs", callback_data="own|jobs")
     builder.button(text="📜 Logs", callback_data="own|logs")
     builder.button(text="🔑 Quota", callback_data="own|quota")
-    builder.adjust(2, 2)
+    builder.adjust(2, 2, 1)
     return builder.as_markup()
 
 

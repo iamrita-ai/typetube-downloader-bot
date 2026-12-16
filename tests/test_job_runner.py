@@ -150,7 +150,8 @@ async def test_failure_shows_friendly_text_and_full_owner_trail(tmp_path):
     assert "boom" not in user_text                    # no backend leak to the user
 
     owner_blob = "\n".join(text for _, text in bot.messages)
-    assert "JOB FAILED" in owner_blob
+    # A single-engine pipeline means the whole chain died -> critical banner.
+    assert "ALL ENGINES FAILED" in owner_blob
     assert "typetube" in owner_blob
     assert ctx.store.snapshot()["stats"]["failed"] == 1
 
@@ -166,7 +167,9 @@ async def test_upload_rejection_is_reported_not_crashed(tmp_path):
     await ctx.tasks[job.id]
 
     assert "didn't work" in runner.status.texts[-1]
-    assert "JOB FAILED" in "\n".join(text for _, text in bot.messages)
+    blob = "\n".join(text for _, text in bot.messages)
+    assert "JOB FAILED" in blob or "ALL ENGINES FAILED" in blob
+    assert "JOB DONE" not in blob
     assert list(ctx.jobs) == []
 
 

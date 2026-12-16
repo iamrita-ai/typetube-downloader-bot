@@ -80,6 +80,12 @@ class TypeTubeEngine(BaseEngine):
     def available(self) -> bool:
         return bool(self._api_key)
 
+    @property
+    def detail(self) -> str:
+        if not self._api_key:
+            return "no API key (TYPETUBE_API_KEY) - get one free from @TypeTubeBot"
+        return f"key configured · transport {self._transport}"
+
     async def _get_client(self) -> Any:
         async with self._lock:
             if self._client is None:

@@ -61,6 +61,25 @@ jobs:
           docker logs bot || true
           docker rm -f bot
 
+  bridge:
+    name: node engine bridge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install bridge deps
+        run: npm ci --omit=dev --prefix bridge/typetube_node
+      - name: Syntax check
+        run: node --check bridge/typetube_node/index.mjs
+      - name: Probe runs and reports a verdict (no key required for this check)
+        run: |
+          set +e
+          out=$(node bridge/typetube_node/index.mjs '{"probe":true}')
+          echo "$out"
+          echo "$out" | grep -q '"type":"probe"' || { echo "bridge produced no verdict"; exit 1; }
+
   config:
     name: config files are valid
     runs-on: ubuntu-latest

@@ -17,3 +17,5 @@ __pycache__
 .mypy_cache
 serverless-tgcloud
 docker-compose.yml
+bridge/typetube_node/node_modules
+bridge/typetube_node/.npm

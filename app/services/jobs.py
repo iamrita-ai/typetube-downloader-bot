@@ -176,10 +176,11 @@ class JobRunner:
             await self._report_failure(job, [str(exc)])
         except (DownloadError, UploadRejected, PolicyError) as exc:
             attempts = getattr(exc, "attempts", []) or [str(exc)]
+            all_failed = bool(getattr(exc, "all_failed", False))
             ctx.store.record_job(ok=False, user_id=job.user_id)
-            log.warning("[%s] failed: %s", job.id, exc)
+            log.warning("[%s] failed (all_failed=%s): %s", job.id, all_failed, exc)
             await self._fail(status, job, texts.GENERIC_ERROR)
-            await self._report_failure(job, attempts)
+            await self._report_failure(job, attempts, all_failed=all_failed)
         except Exception as exc:  # last-resort safety net
             ctx.store.record_job(ok=False, user_id=job.user_id)
             log.exception("[%s] unexpected crash", job.id)
@@ -204,9 +205,15 @@ class JobRunner:
         job.stage = Stage.DONE
         await status.final(text)
 
-    async def _report_failure(self, job: Job, attempts: list[str]) -> None:
+    async def _report_failure(self, job: Job, attempts: list[str], *, all_failed: bool = False) -> None:
+        """Instant owner DM. ``all_failed`` marks a full-chain outage (major)."""
         if not self._ctx.settings.owner_notify_errors:
             return
         await self._ctx.notify_owner(
-            job_failed(job, attempts=attempts, error=job.error or "see attempts")
+            job_failed(
+                job,
+                attempts=attempts,
+                error=job.error or "see attempts",
+                all_failed=all_failed,
+            )
         )

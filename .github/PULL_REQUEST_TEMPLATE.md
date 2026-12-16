@@ -15,7 +15,7 @@
 
 ## Checklist
 
-- [ ] `make test` passes (59+ tests)
+- [ ] `make test` passes (86+ tests)
 - [ ] `make lint` passes (`ruff check .`)
 - [ ] New behaviour covered by a test
 - [ ] No secrets, tokens, cookies or personal data added

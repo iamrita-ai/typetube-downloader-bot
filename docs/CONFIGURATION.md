@@ -35,9 +35,14 @@ cp .env.example .env
 
 | Variable | Default | Notes |
 |---|---|---|
-| `TYPETUBE_API_KEY` | *(empty)* | Free key from [@TypeTubeBot](https://t.me/TypeTubeBot). Empty ⇒ yt-dlp only, still fully functional |
+| `TYPETUBE_API_KEY` | *(empty)* | Free key from [@TypeTubeBot](https://t.me/TypeTubeBot). Engine 1. Empty ⇒ engines 2–3 take over |
 | `TYPETUBE_TRANSPORT` | `rpc` | `rpc` (lowest latency) or `rest` (HTTPS, firewall-friendly) |
-| `ENABLE_YTDLP_FALLBACK` | `true` | Keep `true`: it is the safety net |
+| `ENABLE_TYPETUBE_NODE` | `true` | Engine 2 (JavaScript SDK via `bridge/typetube_node`). Needs Node 18+ and `npm install` there |
+| `TYPETUBE_NODE_API_KEY` | *(empty)* | Key for engine 2. Empty ⇒ it reuses `TYPETUBE_API_KEY` |
+| `TYPETUBE_NODE_KEYLESS` | `false` | Force engine 2 even when the boot probe is rejected (for if/when upstream re-enables public access) |
+| `TYPETUBE_NODE_BIN` | `node` | Binary or absolute path |
+| `TYPETUBE_NODE_TIMEOUT` | `900` | Hard cap for one bridge run, seconds |
+| `ENABLE_YTDLP_FALLBACK` | `true` | Engine 3. Keep `true`: it is the safety net |
 | `YTDLP_COOKIES_FILE` | *(empty)* | Netscape `cookies.txt` for age/region-locked YouTube |
 | `YTDLP_PROXY` | *(empty)* | e.g. `http://user:pass@host:port` |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | Absolute paths also accepted |
@@ -71,6 +76,9 @@ cp .env.example .env
 | Variable | Default | Notes |
 |---|---|---|
 | `OWNER_NOTIFY_ERRORS` | `true` | Job started / done / failed DMs + crash alerts to `OWNER_ID` |
+| `ENGINE_ALERT_THRESHOLD` | `3` | Consecutive failures of one engine before an instant DM |
+| `ENGINE_ALERT_COOLDOWN` | `900` | Seconds between repeat alerts for the same engine (anti-noise) |
+| `NOTIFY_ENGINE_STATE` | `true` | DM when the chain's availability changes (boot / recovery / death) |
 
 ---
 
@@ -103,6 +111,14 @@ MAX_UPLOAD_MB=50
 MAX_CONCURRENT_DOWNLOADS=1
 PROGRESS_INTERVAL=10
 UPLOAD_SPEED_MBPS=0.4
+```
+
+**Only want yt-dlp (no TypeTube at all)**
+
+```ini
+TYPETUBE_API_KEY=
+ENABLE_TYPETUBE_NODE=false
+ENABLE_YTDLP_FALLBACK=true
 ```
 
 **VPS with local Bot API server**

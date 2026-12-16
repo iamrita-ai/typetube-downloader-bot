@@ -166,6 +166,13 @@ class CancelledByUser(PolicyError):
 class DownloadError(RuntimeError):
     """Every engine failed. The message is owner-only detail."""
 
-    def __init__(self, message: str, *, attempts: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        attempts: list[str] | None = None,
+        all_failed: bool = False,
+    ) -> None:
         super().__init__(message)
         self.attempts = attempts or []
+        self.all_failed = all_failed

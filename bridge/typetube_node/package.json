@@ -1,0 +1,14 @@
+{
+  "name": "typetube-node-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tiny JSON-in/NDJSON-out bridge so the Python bot can use the no-API-key typetube JavaScript SDK as a fallback engine.",
+  "main": "index.mjs",
+  "dependencies": {
+    "typetube": "^4.0.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -14,7 +14,7 @@ Open Termux and run, one block at a time:
 
 ```bash
 pkg update -y && pkg upgrade -y
-pkg install -y python ffmpeg git openssl libffi nano
+pkg install -y python ffmpeg git openssl libffi nano nodejs
 ```
 
 Verify:
@@ -22,6 +22,7 @@ Verify:
 ```bash
 python -V        # 3.11 or newer
 ffmpeg -version  # must print a version banner
+node -v          # 18 or newer (middle engine; optional but recommended)
 ```
 
 ---
@@ -41,6 +42,7 @@ cd typetube-downloader-bot
 ```bash
 pip install --upgrade pip
 pip install -r requirements.txt
+npm install --omit=dev --prefix bridge/typetube_node   # middle engine (optional)
 ```
 
 If a package tries to compile and fails, install the toolchain once:
@@ -66,6 +68,8 @@ BOT_TOKEN=123456789:AA...
 OWNER_ID=123456789
 MODE=polling                                   # polling: no public URL, no TLS
 TYPETUBE_API_KEY=                              # optional
+ENABLE_TYPETUBE_NODE=true                      # middle engine (needs nodejs)
+TYPETUBE_NODE_KEYLESS=false
 PROGRESS_INTERVAL=10                           # a phone is slower: be gentle
 PROGRESS_MODE=text                             # 'animation' also works
 MAX_UPLOAD_MB=50                               # public API ceiling
@@ -171,6 +175,9 @@ chmod +x ~/bot.sh && nohup ~/bot.sh >/dev/null 2>&1 &
   `MAX_CONCURRENT_DOWNLOADS=1` and prefer 720p.
 * **2 GB files**: not practical on a phone (storage + battery). Leave `MAX_UPLOAD_MB=50`; the
   uploader will split anything bigger.
+* **Engine chain on a phone**: keep `ENABLE_TYPETUBE_NODE=true` only if you ran the
+  `npm install` step — it costs ~10 MB of storage and gives you a second download path.
+  Run `/engines` (as owner) to confirm all three engines report their state.
 * **Polling conflicts**: never run the Termux bot and a Render deploy of the *same* token at the
   same time — Telegram allows only one consumer. Stop one first.
 * **No wake lock = silent death**: if the bot stops answering after a few hours, wake lock or

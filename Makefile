@@ -22,6 +22,9 @@ lint: ## ruff check
 fmt: ## ruff autofix + format
 	ruff check --fix . && ruff format .
 
+bridge: ## install the Node engine dependencies (needs Node.js 18+)
+	cd bridge/typetube_node && npm install --omit=dev
+
 assets: ## regenerate the ETA spinner GIFs
 	$(PY) scripts/generate_assets.py
 
@@ -34,4 +37,4 @@ docker-run: ## run the image with your .env
 clean: ## remove caches and temp files
 	rm -rf .pytest_cache .ruff_cache .mypy_cache **/__pycache__
 
-.PHONY: help install dev webhook test lint fmt assets docker docker-run clean
+.PHONY: help install dev webhook test lint fmt bridge assets docker docker-run clean

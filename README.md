@@ -3,15 +3,15 @@
 # 🎬 TypeTube Downloader Bot
 
 **A professional, serverless-first Telegram media downloader.**
-TypeTube engine (18 platforms) with an automatic **yt-dlp fallback**, live **ETA progress cards**,
-**2 GB uploads**, and **owner-only telemetry**.
+A three-engine chain — **TypeTube → typetube (Node) → yt-dlp** — with live **ETA progress cards**,
+**2 GB uploads**, and **owner-only telemetry** that tells you which method actually worked.
 
 [![CI](https://github.com/iamrita-ai/typetube-downloader-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/iamrita-ai/typetube-downloader-bot/actions/workflows/ci.yml)
 [![Deploy to Render](https://img.shields.io/badge/deploy-Render-46E3B7?logo=render&logoColor=white)](docs/DEPLOY_RENDER.md)
 [![Termux](https://img.shields.io/badge/run-on%20Termux-000000?logo=android&logoColor=white)](docs/DEPLOY_TERMUX.md)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-59%20passing-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-86%20passing-brightgreen.svg)](tests)
 
 </div>
 
@@ -24,13 +24,14 @@ rate-limits them, and die when one extractor breaks. This one is built the other
 
 | | |
 |---|---|
-| 🧠 **Dual engine** | [TypeTube](https://github.com/PlayeonX/TypeTube-Py) resolves 18 platforms first; if it fails, the same request is transparently retried with **yt-dlp** — the user never sees an error they can't act on. |
+| 🧠 **Triple engine** | [TypeTube (Python)](https://github.com/PlayeonX/TypeTube-Py) → [typetube (Node)](https://github.com/botstelegram7-cmyk/typetube) → **yt-dlp**. Every hop is transparent; the user never sees an error they can't act on, and `/engines` shows the owner which one is carrying the traffic. |
 | ⏳ **One live ETA card** | A single message is edited in place with a circular gauge, progress bar, `done MB / total MB`, percentage, live speed and a countdown. Deliberately **throttled** (default 9 s) so the bot never gets flood-waited. |
 | 🎞️ **Real animation** | Optional GIF spinner (`PROGRESS_MODE=animation`) that plays while the caption streams live numbers. |
 | 📦 **2 GB per file** | Works with the public API (auto-splits above 50 MB) *and* with a self-hosted Bot API server for true 2000 MB uploads. |
 | 🔒 **Silent backend** | Users only ever see friendly copy. Engine names, stack traces, quotas, logs and traffic stats go to the **owner's DM only**. |
 | ☁️ **Serverless ready** | Webhook + `/healthz` design for Render (and any container host), plus a polling mode for Termux/VPS. |
-| 🧪 **Tested** | 59 unit tests over the ETA renderer, split planner, fallback logic, settings guards and callbacks. |
+| 🧩 **Engine telemetry** | Per-engine success/fail counters, streak tracking and instant owner alarms ("engine degraded", "all engines failed") — plus a boot probe so a broken engine never costs latency. |
+| 🧪 **Tested** | 86 unit tests over the ETA renderer, split planner, fallback chain, Node bridge, engine telemetry, settings guards and callbacks. |
 
 ---
 
@@ -48,6 +49,7 @@ cp .env.example .env
 #   OWNER_ID   -> your id from @userinfobot
 #   MODE=polling for the first run
 
+npm install --omit=dev --prefix bridge/typetube_node   # optional: Node fallback engine
 python -m app            # or: make dev
 ```
 
@@ -55,6 +57,9 @@ Open your bot in Telegram, press **Start**, paste a link, pick a format. That's 
 
 > `ffmpeg` is required for muxing, thumbnails and lossless splitting:
 > `sudo apt install ffmpeg` · `brew install ffmpeg` · `pkg install ffmpeg` (Termux)
+>
+> **Node.js 18+** is only needed for the middle engine (`bridge/typetube_node`).
+> Without it the bot runs TypeTube → yt-dlp and says so in `/engines`.
 
 ---
 
@@ -79,6 +84,27 @@ Every guide is step-by-step, from a blank machine to a live bot.
 > [the guide](docs/DEPLOY_TELEGRAM_SERVERLESS.md) for the exact steps and the trade-offs.
 
 ---
+
+## The engine chain
+
+```
+1. TypeTube (Python SDK)   needs TYPETUBE_API_KEY   → fastest, HiFi audio
+2. typetube (Node SDK)     key optional            → independent implementation
+3. yt-dlp                  no key needed           → 1000+ sites, last line of defence
+```
+
+The chain advances on any *recoverable* failure (timeout, 403, expired stream, SDK bug) and
+stops only on a policy refusal (file too large, clip too long, user pressed Cancel).
+
+**About "no API key":** the upstream `typetube` README advertises keyless public access
+(~60 resolves/min per IP), but `typetube@4.x` — the version published on npm — rejects
+anonymous requests with *"API key or token is required"*, and `1.x` crashes on Node 20.
+So this repo does the honest thing: at boot it **probes** engine #2, keeps it in the chain
+when authentication works (it happily reuses `TYPETUBE_API_KEY`, or its own
+`TYPETUBE_NODE_API_KEY`), and otherwise disables it with the reason visible in `/engines`.
+Set `TYPETUBE_NODE_KEYLESS=true` to force attempts anyway. Engine #2 is still valuable: it
+is a *completely different client stack*, so an SDK-level bug in one path doesn't take the
+other down with it.
 
 ## The ETA card
 
@@ -127,6 +153,7 @@ Attempts
 |---|---|
 | `/owner` | Owner console with buttons (stats · jobs · logs · quota) |
 | `/stats` | Uptime, active jobs, users, jobs ok/failed, GB delivered, engine health, disk, config |
+| `/engines` | **Engine matrix**: ready/unavailable, ok/fail counters, success rate, streak, last error, and the live chain |
 | `/jobs` | Live job table: id, user, kind, quality, stage, age |
 | `/logs` | Last N log records from the in-memory ring buffer (no disk needed) |
 | `/quota` | Remaining TypeTube API quota |
@@ -134,6 +161,15 @@ Attempts
 
 Any non-owner who tries these gets `🔒 That command belongs to the bot owner.` — and every
 `ERROR`-level log line is pushed to the owner's DM by a deduplicating background worker.
+
+**Instant alarms** (all owner-only, all rate-limited so they never become noise):
+
+| Alarm | Trigger |
+|---|---|
+| 🚨 `ENGINE DEGRADED` | one engine fails `ENGINE_ALERT_THRESHOLD` times in a row (default 3) |
+| 🚨 `ALL ENGINES FAILED` | the whole chain died for a single job — sent *before* the user sees anything |
+| 🔌 `ENGINE STATE` | the chain's availability changed since the last report (boot, recovery, death) |
+| ❌ `JOB FAILED` | any job failure, with the per-engine attempt trail |
 
 ---
 
@@ -149,7 +185,12 @@ All settings are environment variables — full table in
 | `MODE` | `webhook` | `webhook` (Render/VPS) or `polling` (Termux/local) |
 | `PUBLIC_BASE_URL` | — | Public HTTPS URL, required in webhook mode |
 | `WEBHOOK_SECRET` | auto | Verified against Telegram's `X-Telegram-Bot-Api-Secret-Token` |
-| `TYPETUBE_API_KEY` | — | Free key from [@TypeTubeBot](https://t.me/TypeTubeBot); empty ⇒ yt-dlp only |
+| `TYPETUBE_API_KEY` | — | Free key from [@TypeTubeBot](https://t.me/TypeTubeBot); empty ⇒ Node/yt-dlp engines take over |
+| `ENABLE_TYPETUBE_NODE` | `true` | Middle engine (Node bridge). Requires Node 18+ and `npm install` in `bridge/typetube_node` |
+| `TYPETUBE_NODE_API_KEY` | — | Optional separate key for the Node engine (falls back to `TYPETUBE_API_KEY`) |
+| `TYPETUBE_NODE_KEYLESS` | `false` | Force the Node engine even if the boot probe finds no working credentials |
+| `ENGINE_ALERT_THRESHOLD` | `3` | Consecutive failures before an instant owner DM |
+| `ENGINE_ALERT_COOLDOWN` | `900` | Seconds between repeat alerts for the same engine |
 | `MAX_UPLOAD_MB` | `2000` | Ceiling; auto-lowered to 50 MB on the public API |
 | `PROGRESS_INTERVAL` | `9` | Seconds between card edits (min 3) |
 | `PROGRESS_MODE` | `text` | `text` or `animation` (GIF spinner + edited caption) |
@@ -168,14 +209,15 @@ Telegram ──webhook──► aiohttp  ──►  Dispatcher (aiogram 3)
    /start /help /settings ───────────┤  handlers/common.py
    link → format menu ───────────────┤  handlers/download.py
    pick/cancel ──────────────────────┤  handlers/callbacks.py
-   /owner /stats /logs ──────────────┤  handlers/owner.py   (owner only)
+   /owner /stats /engines /logs ─────┤  handlers/owner.py   (owner only)
                                      ▼
                              services/jobs.py  ── lifecycle
                                      │
                         ┌────────────┴─────────────┐
                         ▼                          ▼
               services/pipeline.py        services/uploader.py
-              Typetube ──fallback──► yt-dlp   split → send → report
+         typetube ──► typetube-node ──► yt-dlp   split → send → report
+              (observer: per-engine stats + instant alerts)
                         │                          │
                         └──── ui/progress.py ◄─────┘
                               throttled ETA card
@@ -192,15 +234,16 @@ app/
   config.py              typed settings, secret-safe
   main.py                webhook aiohttp app + polling + owner alert worker
   core/                  types, app context, logging & telemetry bridge
-  engines/               typetube_engine.py, ytdlp_engine.py, base.py
+  engines/               typetube_engine.py, typetube_node_engine.py, ytdlp_engine.py, base.py
   services/              pipeline (fallback), jobs (lifecycle), uploader, store
   ui/                    progress card, keyboards, user texts, owner texts
   utils/                 fmt (bars/ETA), files (split/probe), asyncbridge
 assets/                  eta_download.gif, eta_upload.gif
+bridge/typetube_node/    Node bridge (index.mjs) for the no-cli JavaScript SDK
 docs/                    deployment + configuration + architecture guides
 scripts/                 generate_assets.py
 serverless-tgcloud/      optional Telegram Serverless front-door (JS)
-tests/                   59 unit tests
+tests/                   86 unit tests
 ```
 
 ---
@@ -222,7 +265,8 @@ Bug reports, new engine adapters and doc fixes are welcome — read
 [CONTRIBUTING.md](CONTRIBUTING.md) first. `make test && make lint` must stay green.
 
 ```bash
-make install     # dependencies
+make install     # python dependencies
+make bridge      # node dependencies for the middle engine
 make test        # pytest
 make lint        # ruff
 make assets      # regenerate the spinner GIFs
@@ -233,7 +277,8 @@ make assets      # regenerate the spinner GIFs
 [MIT](LICENSE) © 2026 iamrita-ai.
 
 Built on the shoulders of [aiogram](https://github.com/aiogram/aiogram),
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) and
-[TypeTube-Py](https://github.com/PlayeonX/TypeTube-Py). TypeTube is a third-party service — grab
+[yt-dlp](https://github.com/yt-dlp/yt-dlp),
+[TypeTube-Py](https://github.com/PlayeonX/TypeTube-Py) and
+[typetube (Node)](https://github.com/botstelegram7-cmyk/typetube). TypeTube is a third-party service — grab
 a free key from [@TypeTubeBot](https://t.me/TypeTubeBot). Download only content you have the right
 to download.

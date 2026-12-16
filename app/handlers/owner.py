@@ -19,7 +19,7 @@ from app.core.context import AppContext
 from app.core.logging_conf import recent_logs
 from app.ui import texts
 from app.ui.keyboards import owner_panel
-from app.ui.owner_texts import job_table, log_tail, stats
+from app.ui.owner_texts import engine_matrix, job_table, log_tail, stats
 
 log = logging.getLogger(__name__)
 router = Router(name="owner")
@@ -29,16 +29,32 @@ def _is_owner(message: Message, ctx: AppContext) -> bool:
     return message.from_user is not None and message.from_user.id == ctx.settings.owner_id
 
 
+def _matrix(ctx: AppContext) -> str:
+    """Owner-only view: which engine works, which doesn't, and why."""
+    return engine_matrix(
+        health=ctx.engine_health(),
+        details=ctx.engine_details(),
+        stats=ctx.store.engine_snapshot(),
+        chain=ctx.engine_chain(),
+        threshold=ctx.settings.engine_alert_threshold,
+    )
+
+
 async def _stats_text(ctx: AppContext) -> str:
+    import time
+
     quota = await ctx.typetube.quota() if ctx.typetube.available else None
     return stats(
-        uptime=0.0,
+        uptime=time.time() - ctx.started_at,
         settings=ctx.settings.describe(),
         store=ctx.store.snapshot(),
         active_jobs=len(ctx.jobs),
         disk_free=ctx.disk_free(),
         engine_health=ctx.engine_health(),
         quota=quota,
+        engine_stats=ctx.store.engine_snapshot(),
+        engine_chain=ctx.engine_chain(),
+        engine_threshold=ctx.settings.engine_alert_threshold,
     )
 
 
@@ -58,17 +74,16 @@ async def cmd_stats(message: Message, ctx: AppContext) -> None:
     if not _is_owner(message, ctx):
         await message.answer(texts.OWNER_ONLY)
         return
-    import time
+    await message.answer(await _stats_text(ctx), disable_web_page_preview=True)
 
-    text = stats(
-        uptime=time.time() - ctx.started_at,
-        settings=ctx.settings.describe(),
-        store=ctx.store.snapshot(),
-        active_jobs=len(ctx.jobs),
-        disk_free=ctx.disk_free(),
-        engine_health=ctx.engine_health(),
-    )
-    await message.answer(text, disable_web_page_preview=True)
+
+@router.message(Command("engines"))
+async def cmd_engines(message: Message, ctx: AppContext) -> None:
+    """Which download method works right now — owner only."""
+    if not _is_owner(message, ctx):
+        await message.answer(texts.OWNER_ONLY)
+        return
+    await message.answer(_matrix(ctx), disable_web_page_preview=True)
 
 
 @router.message(Command("jobs"))
@@ -132,6 +147,8 @@ async def on_owner_panel(callback: CallbackQuery, ctx: AppContext) -> None:
     action = (callback.data or "").split("|", 1)[-1]
     if action == "stats":
         body = await _stats_text(ctx)
+    elif action == "engines":
+        body = _matrix(ctx)
     elif action == "jobs":
         body = job_table(list(ctx.jobs.values()))
     elif action == "logs":

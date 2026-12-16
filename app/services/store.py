@@ -31,6 +31,8 @@ class Store:
             "quota": {},          # id -> {"day": "YYYY-MM-DD", "count": n}
             "prefs": {},          # id -> {quality, kind}
             "stats": {"jobs": 0, "ok": 0, "failed": 0, "bytes": 0},
+            "engines": {},        # name -> {ok, fail, consecutive_fail, last_*}
+            "meta": {},           # small kv: last notified engine state, etc.
         }
         self._load()
 
@@ -104,6 +106,45 @@ class Store:
             self._data["prefs"][str(user_id)] = current
             self._flush()
             return current
+
+    # ------------------------------------------------------------------ meta
+    def get_meta(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            return self._data.setdefault("meta", {}).get(key, default)
+
+    def set_meta(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._data.setdefault("meta", {})[key] = value
+            self._flush()
+
+    # -------------------------------------------------------------- engines
+    def record_engine(self, name: str, *, ok: bool, error: str = "") -> dict[str, Any]:
+        """Track per-engine outcomes so the owner can see which method works.
+
+        Returns the updated record; ``consecutive_fail`` is what drives the
+        "engine degraded" alerts.
+        """
+        with self._lock:
+            record = self._data["engines"].setdefault(
+                str(name),
+                {"ok": 0, "fail": 0, "consecutive_fail": 0, "last_error": "", "last_ok_at": 0.0, "last_fail_at": 0.0},
+            )
+            if ok:
+                record["ok"] = int(record.get("ok", 0)) + 1
+                record["consecutive_fail"] = 0
+                record["last_ok_at"] = time.time()
+                record["last_error"] = ""
+            else:
+                record["fail"] = int(record.get("fail", 0)) + 1
+                record["consecutive_fail"] = int(record.get("consecutive_fail", 0)) + 1
+                record["last_fail_at"] = time.time()
+                record["last_error"] = (error or "")[:300]
+            self._flush()
+            return dict(record)
+
+    def engine_snapshot(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return {name: dict(record) for name, record in self._data.get("engines", {}).items()}
 
     # ---------------------------------------------------------------- stats
     def record_job(self, *, ok: bool, size: int = 0, user_id: int | None = None) -> None:

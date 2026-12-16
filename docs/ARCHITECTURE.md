@@ -15,14 +15,15 @@
                         │  services/jobs.py (JobRunner)│  lifecycle
                         └───┬──────────────────────┬───┘
                             ▼                      ▼
-             ┌────────────────────┐   ┌──────────────────────────┐
-             │ services/pipeline  │   │ services/uploader        │
-             │ typetube → yt-dlp  │   │ split → send → calibrate │
-             └─────────┬──────────┘   └────────────┬─────────────┘
-                       ▼                           ▼
-             app/engines/*.py             app/ui/progress.py
-             (blocking→thread,            (single throttled card)
-              async→loop)
+             ┌──────────────────────┐  ┌──────────────────────────┐
+             │ services/pipeline    │  │ services/uploader        │
+             │ typetube → node →    │  │ split → send → calibrate │
+             │ yt-dlp + observer    │  └────────────┬─────────────┘
+             └─────────┬────────────┘               ▼
+                       ▼                    app/ui/progress.py
+             app/engines/*.py               (single throttled card)
+             python · node subprocess ·
+             thread (yt-dlp)
                        └────────► ui/progress ◄────────┘
 ```
 
@@ -39,8 +40,10 @@
 | `app/core/logging_conf.py` | Console + ring buffer + owner-alert log handlers |
 | `app/engines/base.py` | `BaseEngine` contract |
 | `app/engines/typetube_engine.py` | Primary resolver. Defensive `getattr` mapping so SDK versions can't break us |
-| `app/engines/ytdlp_engine.py` | Fallback. Two-pass: metadata (limit check) then download |
-| `app/services/pipeline.py` | Engine order + fallback rules + attempt trail |
+| `app/engines/typetube_node_engine.py` | Middle engine. Spawns one `node` process per job and speaks NDJSON with `bridge/typetube_node/index.mjs` |
+| `bridge/typetube_node/` | JavaScript side of that engine: the `typetube` SDK, progress events, policy exits |
+| `app/engines/ytdlp_engine.py` | Final fallback. Two-pass: metadata (limit check) then download |
+| `app/services/pipeline.py` | Engine order + fallback rules + attempt trail + `observer` hook for telemetry |
 | `app/services/jobs.py` | The only place that knows the full order of operations |
 | `app/services/uploader.py` | Effective ceiling, splitting, sending, throughput calibration |
 | `app/services/store.py` | Atomic JSON store: users, quotas, prefs, stats |
@@ -61,11 +64,15 @@
    *Resolving…*.
 4. **Enforce** — `JobRunner` acquires the global semaphore, creates a per-job
    workspace, and calls the pipeline with `max_bytes` / `max_duration`.
-5. **Resolve** — engine #1 (TypeTube) resolves and downloads. Progress objects are
-   normalised into `Progress` and pushed to the card.
-6. **Fallback** — if engine #1 raised a recoverable `EngineError`, the pipeline emits a
-   quiet "switching engine" note and retries with yt-dlp in a worker thread.
+5. **Resolve** — engine #1 (TypeTube, Python SDK) resolves and downloads. Progress
+   objects are normalised into `Progress` and pushed to the card.
+6. **Fallback** — a recoverable `EngineError` moves the same job down the chain:
+   `typetube → typetube-node (Node subprocess) → yt-dlp (worker thread)`. Every attempt
+   is reported to the pipeline's `observer`, which records the outcome per engine and
+   raises an instant owner alarm when one engine crosses the failure threshold. A
    `PolicyError` (too large / too long / cancelled) never falls back.
+   Each engine maps its own progress into the same `Progress` type, so the card looks
+   identical no matter who did the work.
 7. **Split** — the uploader computes the effective ceiling and cuts the file with
    `ffmpeg -c copy` (byte-split fallback) when needed.
 8. **Upload** — parts are sent with captions and a real thumbnail; upload % is a
@@ -82,6 +89,8 @@
 * Everything user-facing is `asyncio` on one loop.
 * yt-dlp is synchronous → `asyncio.to_thread`, with progress hooks hopping back via
   `CallbackBridge` (`run_coroutine_threadsafe` when the call comes from a worker thread).
+* The Node bridge is a child process (`asyncio.create_subprocess_exec`) streamed line by
+  line; a watchdog polls the job's cancel flag and terminates it (SIGTERM → SIGKILL).
 * ffmpeg/ffprobe run as subprocesses inside `to_thread` so the loop never blocks.
 * Per-user and global guards live in `AppContext` (in-memory, single process).
 
@@ -110,4 +119,5 @@ See [PROGRESS_AND_ETA.md](PROGRESS_AND_ETA.md).
 | More throughput | Raise `MAX_CONCURRENT_DOWNLOADS` (watch RAM: each job ≈ one ffmpeg process) |
 | Multiple instances | Move `AppContext` registries + `Store` to Redis/Postgres; today it is single-process by design |
 | Durable stats | Replace `Store` with Postgres — the interface is 6 methods |
-| New platform | Write a `BaseEngine` adapter and put it first in `AppContext.pipeline` |
+| New platform | Write a `BaseEngine` adapter and insert it in `AppContext`'s chain |
+| Add an engine type | Implement `available` + `detail` so `/engines` can explain it |

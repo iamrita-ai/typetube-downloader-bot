@@ -46,6 +46,18 @@ class Settings(BaseSettings):
     # ----------------------------------------------------------------- engines
     typetube_api_key: SecretStr | None = None
     typetube_transport: Literal["rpc", "rest"] = "rpc"
+
+    # Secondary engine: the JavaScript typetube SDK (no API key, public cluster)
+    enable_typetube_node: bool = True
+    typetube_node_dir: str = ""
+    typetube_node_bin: str = "node"
+    typetube_node_timeout: float = 900.0
+    # typetube@4 requires a key; it may be the same key as the primary engine.
+    typetube_node_api_key: SecretStr | None = None
+    # Force attempts even when the boot probe finds no working credentials.
+    typetube_node_keyless: bool = False
+
+    # Third engine: yt-dlp (1000+ sites)
     enable_ytdlp_fallback: bool = True
     ytdlp_cookies_file: str = ""
     ytdlp_proxy: str = ""
@@ -70,6 +82,9 @@ class Settings(BaseSettings):
 
     # ------------------------------------------------------------------- owner
     owner_notify_errors: bool = True
+    engine_alert_threshold: int = 3      # consecutive failures before a DM
+    engine_alert_cooldown: int = 900     # seconds between repeat alerts per engine
+    notify_engine_state: bool = True     # DM when an engine changes availability
 
     # -------------------------------------------------------------- validation
     @field_validator("progress_interval")
@@ -129,6 +144,23 @@ class Settings(BaseSettings):
         return ids or None
 
     @property
+    def node_sdk_key(self) -> str | None:
+        """Key for the Node engine: its own, else the shared TypeTube key."""
+        for holder in (self.typetube_node_api_key, self.typetube_api_key):
+            if holder is not None:
+                value = holder.get_secret_value().strip()
+                if value:
+                    return value
+        return None
+
+    @property
+    def node_bridge_dir(self) -> Path:
+        """Directory holding the Node bridge (``index.mjs`` + node_modules)."""
+        if self.typetube_node_dir:
+            return Path(self.typetube_node_dir).expanduser()
+        return Path(__file__).resolve().parent.parent / "bridge" / "typetube_node"
+
+    @property
     def upload_speed_bytes_per_sec(self) -> float:
         return max(0.05, self.upload_speed_mbps) * MB
 
@@ -146,7 +178,12 @@ class Settings(BaseSettings):
             "max_upload_mb": self.max_upload_mb,
             "progress_interval": self.progress_interval,
             "progress_mode": self.progress_mode,
-            "typetube": "configured" if self.typetube_key else "disabled",
+            "typetube": "configured" if self.typetube_key else "no key (skipped)",
+            "typetube_node": (
+                "key" if self.node_sdk_key else ("keyless-forced" if self.typetube_node_keyless else "no key")
+            )
+            if self.enable_typetube_node
+            else "disabled",
             "ytdlp_fallback": self.enable_ytdlp_fallback,
             "concurrency": self.max_concurrent_downloads,
             "work_dir": str(self.work_dir),

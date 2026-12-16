@@ -9,7 +9,7 @@ A 2 vCPU / 2 GB / 40 GB box is plenty. Commands assume you are `root` or use `su
 
 ```bash
 apt update && apt upgrade -y
-apt install -y python3 python3-venv python3-pip ffmpeg git curl ufw
+apt install -y python3 python3-venv python3-pip ffmpeg git curl ufw nodejs npm
 
 useradd -m -s /bin/bash bot
 ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
@@ -26,6 +26,8 @@ cd typetube-downloader-bot
 python3 -m venv .venv
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
+npm install --omit=dev --prefix bridge/typetube_node   # middle engine
+node -v                                                # expect >= 18
 ```
 
 ---
@@ -43,7 +45,9 @@ OWNER_ID=123456789
 MODE=webhook
 PUBLIC_BASE_URL=https://bot.yourdomain.com
 WEBHOOK_SECRET=<openssl rand -hex 32>
-TYPETUBE_API_KEY=              # optional
+TYPETUBE_API_KEY=              # optional (engine 1)
+ENABLE_TYPETUBE_NODE=true      # engine 2 (Node)
+ENGINE_ALERT_THRESHOLD=3
 MAX_UPLOAD_MB=2000
 WORK_DIR=/srv/typetube         # big disk for 2 GB files
 PROGRESS_INTERVAL=9
@@ -207,5 +211,7 @@ Housekeeping cron (prevents disk creep if a job is SIGKILLed):
 - [ ] `DAILY_QUOTA_PER_USER` set for a public bot
 - [ ] `journalctl` rotation configured (`/etc/systemd/journald.conf` → `SystemMaxUse=500M`)
 - [ ] Owner id is correct — it is the only account that sees backend data
+- [ ] `node -v` ≥ 18 and `bridge/typetube_node/node_modules` exists (engine 2)
+- [ ] `/engines` shows the chain you expect (run it right after the first boot)
 
 More: [CONFIGURATION.md](CONFIGURATION.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)

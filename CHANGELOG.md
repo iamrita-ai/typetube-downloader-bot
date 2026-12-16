@@ -4,6 +4,36 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] — 2026-12-16
+
+### Added
+- **Third engine stage.** The chain is now `TypeTube (Python SDK) → typetube (Node
+  SDK) → yt-dlp`. The middle stage is a new bridge (`bridge/typetube_node/`) that runs the
+  JavaScript [`typetube`](https://github.com/botstelegram7-cmyk/typetube) SDK as a child
+  process and streams NDJSON progress back, so the ETA card shows real
+  `downloadedBytes`/`totalBytes` no matter which engine did the work.
+- **Boot probe for the Node engine.** The upstream project advertises keyless public
+  access, but `typetube@4.x` rejects anonymous requests ("API key or token is
+  required"). The bot therefore probes once at startup, reuses `TYPETUBE_API_KEY` (or
+  `TYPETUBE_NODE_API_KEY`), and disables the engine with a visible reason instead of
+  burning a round trip on every job. `TYPETUBE_NODE_KEYLESS=true` forces attempts.
+- **Owner-only engine telemetry.** Per-engine ok/fail counters, success rate,
+  consecutive-failure streak and last error, persisted in the store and rendered by the
+  new **`/engines`** command and the 🧩 Engines button in `/owner`.
+- **Instant failure alarms** for the owner: 🚨 `ENGINE DEGRADED` after
+  `ENGINE_ALERT_THRESHOLD` consecutive failures (cooldown-protected), 🚨
+  `ALL ENGINES FAILED` when a job dies on every engine, and 🔌 `ENGINE STATE` when the
+  chain's availability changes.
+- `BaseEngine.detail` so any engine can explain *why* it is unavailable.
+- Docker image now installs Node.js 18 + bridge dependencies; CI gained a `bridge` job
+  that runs `npm ci`, a syntax check and a live probe.
+- 27 new tests (86 total) covering the bridge contract, probe verdicts, failure
+  translation, engine statistics and alert escalation.
+
+### Changed
+- `Pipeline` accepts an `observer` and reports every attempt; `DownloadError` carries
+  `all_failed` so the owner report can escalate to a critical banner.
+
 ## [1.0.0] — 2026-12-16
 
 ### Added
@@ -27,4 +57,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   architecture, progress internals and troubleshooting.
 - 59 unit tests, ruff config, CI workflow, Dockerfile, `render.yaml`, `docker-compose.yml`.
 
+[1.1.0]: https://github.com/iamrita-ai/typetube-downloader-bot/releases/tag/v1.1.0
 [1.0.0]: https://github.com/iamrita-ai/typetube-downloader-bot/releases/tag/v1.0.0

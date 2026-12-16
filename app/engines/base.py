@@ -43,6 +43,11 @@ class BaseEngine(abc.ABC):
         Raises :class:`app.core.types.EngineError` on failure.
         """
 
+    @property
+    def detail(self) -> str:
+        """Why the engine is unavailable, for the owner-only panel."""
+        return ""
+
     async def close(self) -> None:
         """Release network resources (no-op by default)."""
         return None

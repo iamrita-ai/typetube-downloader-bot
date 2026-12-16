@@ -24,6 +24,12 @@ venv/
 .coverage
 htmlcov/
 
+# --- node / bridge ---
+node_modules/
+.npm/
+*.tgz
+bridge/typetube_node/node_modules/
+
 # --- runtime ---
 downloads/
 work/

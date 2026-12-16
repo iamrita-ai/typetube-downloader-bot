@@ -66,6 +66,8 @@ MODE                 = webhook
 PUBLIC_BASE_URL      = https://<your-service>.onrender.com
 WEBHOOK_SECRET       = <random hex>
 TYPETUBE_API_KEY     = <your key, or leave empty>
+ENABLE_TYPETUBE_NODE = true          # middle engine (Node is in the image)
+ENGINE_ALERT_THRESHOLD = 3           # instant DM after 3 consecutive engine failures
 PROGRESS_MODE        = animation
 PROGRESS_INTERVAL    = 9
 MAX_UPLOAD_MB        = 2000
@@ -94,19 +96,22 @@ with no public address is a silent-failure machine). So:
 Open your service → **Logs**. You should see:
 
 ```
-TypeTube Downloader v1.0.0 booting
+TypeTube Downloader v1.1.0 booting
   mode               webhook
   public_base_url    https://typetube-downloader-bot.onrender.com
   typetube           configured
+  typetube_node      key
   ytdlp_fallback     True
 webhook registered at https://typetube-downloader-bot.onrender.com/webhook
+engine chain: typetube -> typetube-node -> yt-dlp | available: typetube=up, typetube-node=up, yt-dlp=up
 ```
 
 Then check the three endpoints:
 
 ```bash
 curl -s https://<your-service>.onrender.com/healthz
-# {"status":"ok","version":"1.0.0","mode":"webhook","uptime_seconds":42,"active_jobs":0,"engines":{"typetube":true,"yt-dlp":true}}
+# {"status":"ok","version":"1.1.0","mode":"webhook","uptime_seconds":42,
+#  "active_jobs":0,"engines":{"typetube":true,"typetube-node":true,"yt-dlp":true}}
 
 curl -s "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 # "url":"https://<your-service>.onrender.com/webhook"   "last_error_message" must be absent
@@ -114,6 +119,31 @@ curl -s "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 
 Finally open the bot in Telegram → **Start** → paste a link → pick a format. A live ETA card
 appears, then the file.
+
+Then — as the owner — send **`/engines`** to confirm which download methods are live:
+
+```
+🧩 ENGINE MATRIX
+
+🟢 typetube · ready
+   ok 3 · fail 0 · success 100% · streak −0
+   key configured · transport rpc
+
+🟢 typetube-node · ready
+   ok 1 · fail 0 · success 100%
+   boot probe ok · keyed
+
+🟢 yt-dlp · ready
+   ok 0 · fail 0 · success — · no traffic yet
+   ready · yt-dlp 2026.12.12
+
+Chain · typetube → typetube-node → yt-dlp
+```
+
+If `typetube-node` shows 🔴 *auth rejected at boot*, that is expected without a key: the
+middle engine self-disables instead of adding latency to every job. See
+[CONFIGURATION.md](CONFIGURATION.md) (`TYPETUBE_NODE_API_KEY`, `TYPETUBE_NODE_KEYLESS`).
+Users are unaffected — the chain continues to yt-dlp.
 
 ---
 

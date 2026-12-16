@@ -60,6 +60,17 @@ class YtDlpEngine(BaseEngine):
         self._enabled = enabled
 
     @property
+    def detail(self) -> str:
+        if not self._enabled:
+            return "disabled (ENABLE_YTDLP_FALLBACK=false)"
+        try:
+            import yt_dlp
+        except ImportError:
+            return "not installed - pip install yt-dlp"
+        version = getattr(getattr(yt_dlp, "version", None), "__version__", "?")
+        return f"ready · yt-dlp {version}"
+
+    @property
     def available(self) -> bool:
         if not self._enabled:
             return False

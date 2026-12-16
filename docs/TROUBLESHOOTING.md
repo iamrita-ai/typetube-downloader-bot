@@ -47,9 +47,47 @@ Attempts
 | `yt-dlp: Sign in to confirm you're not a bot` | Same as above | Cookies file is the reliable answer |
 | `Unsupported URL` | Site not covered | Not a bug — check the supported list |
 | `file too large` | Over `MAX_UPLOAD_MB` or the API ceiling | User should pick a lower quality |
-| `no download engine is available` | TypeTube key unset **and** yt-dlp import failed | `pip install yt-dlp` |
+| `no download engine is available` | every engine is unconfigured/unavailable | run `/engines` — it names the missing piece |
+| `typetube-node: unavailable: node not found` | Node.js is not installed | `pkg install nodejs` / `apt install nodejs npm` |
+| `typetube-node: npm deps missing` | bridge deps not installed | `npm install --omit=dev --prefix bridge/typetube_node` |
+| `typetube-node: auth rejected at boot` | `typetube@4` needs a key | set `TYPETUBE_NODE_API_KEY` (or `TYPETUBE_API_KEY`), or force it with `TYPETUBE_NODE_KEYLESS=true` |
 
 ---
+
+## Which engine is actually working?
+
+As the owner run **`/engines`** (or press 🧩 **Engines** in `/owner`):
+
+```
+🧩 ENGINE MATRIX
+
+🟢 typetube · ready
+   ok 42 · fail 3 · success 93% · streak −2
+   key accepted · HiFi audio available
+   last error: resolve failed: 429
+
+🟠 typetube-node · ready
+   ok 0 · fail 3 · success 0% · streak −3
+   auth rejected at boot (API key or token is required) - set TYPETUBE_NODE_API_KEY
+   last error: auth rejected
+
+🔴 yt-dlp · unavailable
+   import failed
+
+Chain · typetube → typetube-node
+```
+
+Interpretation:
+
+| Symptom | Meaning |
+|---|---|
+| One engine 🟢, others idle | Normal — the first healthy engine wins, the rest never run |
+| 🟡 / 🟠 icon | That engine failed recently; a fallback is covering users |
+| All 🟠/🔴 and jobs failing | You get a 🚨 `ALL ENGINES FAILED` DM per job — fix the top failure first |
+| `streak` climbing | The alarm threshold (`ENGINE_ALERT_THRESHOLD`) will DM you at 3 by default |
+
+You do **not** need to watch this proactively: the bot DMs you on `ENGINE DEGRADED`,
+`ALL ENGINES FAILED` and `ENGINE STATE` changes automatically.
 
 ## Files above 50 MB aren't delivered whole
 
@@ -104,6 +142,22 @@ Workspaces are deleted in `finally`, so leftovers mean the process was SIGKILLed
 mid-job (OOM, or a platform restart). A cron cleanup in the VPS guide prevents creep.
 
 ---
+
+## Node engine specifics
+
+```bash
+node --version                     # must be >= 18
+ls bridge/typetube_node/node_modules/typetube   # must exist
+node bridge/typetube_node/index.mjs '{"probe":true}'   # manual probe
+```
+
+Expected without a key: `{"type":"probe","ping":true,"auth":false,"reason":"..."}` — the
+cluster is reachable but `typetube@4` rejects anonymous requests. That is why the bot
+disables the engine instead of paying a failed round trip on every job.
+
+* `{"type":"error","message":"url is required"}` when you forget to pass a payload.
+* Missing `node_modules` → the engine self-disables with a clear reason in `/engines`.
+* Docker/Render needs nothing: the image installs Node and the bridge deps.
 
 ## Termux specifics
 
