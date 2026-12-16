@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "typetube-downloader-bot"
+version = "1.0.0"
+description = "Serverless-first Telegram media downloader: TypeTube engine with yt-dlp fallback, live ETA progress, 2 GB uploads."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "iamrita-ai", url = "https://github.com/iamrita-ai" }]
+keywords = ["telegram", "bot", "downloader", "yt-dlp", "typetube", "render", "serverless"]
+classifiers = [
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Framework :: AsyncIO",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Internet :: WWW/HTTP",
+]
+dependencies = [
+  "aiogram==3.15.0",
+  "aiohttp==3.10.11",
+  "pydantic==2.10.4",
+  "pydantic-settings==2.7.0",
+  "python-dotenv==1.0.1",
+  "typetube>=0.1.0",
+  "yt-dlp>=2025.1.1",
+]
+
+[project.optional-dependencies]
+assets = ["Pillow==11.0.0"]
+dev = ["pytest==8.3.4", "pytest-asyncio==0.25.0", "ruff==0.8.4", "mypy==1.14.0"]
+
+[project.urls]
+Homepage = "https://github.com/iamrita-ai/typetube-downloader-bot"
+Issues = "https://github.com/iamrita-ai/typetube-downloader-bot/issues"
+Documentation = "https://github.com/iamrita-ai/typetube-downloader-bot/tree/main/docs"
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+exclude = ["serverless-tgcloud"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4"]
+ignore = ["B008", "SIM105"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = false

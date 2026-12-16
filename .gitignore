@@ -1,0 +1,41 @@
+# --- secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+cookies.txt
+*.session
+*.session-journal
+
+# --- python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.envrc
+.python-version
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- runtime ---
+downloads/
+work/
+tmp/
+*.log
+logs/
+data/
+*.part
+*.ytdl
+
+# --- editors / os ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

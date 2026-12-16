@@ -1,0 +1,54 @@
+name: 🐞 Bug report
+description: Something in the bot or the deployment docs doesn't work
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! **Never paste your `BOT_TOKEN` or API keys.**
+        Redact links if they are private.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where does it run?
+      options: [Render, VPS + systemd, Termux (Android), Local / polling, Telegram Serverless front door]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in `/about`, or `git rev-parse --short HEAD`
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Send <link>
+        2. Pick 720p
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Owner `/logs` output, or `journalctl -u typetube-bot -n 50`. Redact secrets.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked docs/TROUBLESHOOTING.md
+          required: true
+        - label: I redacted tokens, API keys and private links
+          required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📖 Deployment guides
+    url: https://github.com/iamrita-ai/typetube-downloader-bot/tree/main/docs
+    about: Render, VPS, Termux and Telegram Serverless, step by step.
+  - name: 💬 TypeTube API keys
+    url: https://t.me/TypeTubeBot
+    about: Keys and quotas are handled by the TypeTube team, not this repository.

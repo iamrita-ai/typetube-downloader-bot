@@ -1,0 +1,19 @@
+{
+  "name": "typetube-serverless-frontdoor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Telegram Serverless (tgcloud) front door that forwards updates to the Python TypeTube downloader worker.",
+  "scripts": {
+    "push": "tgcloud push",
+    "status": "tgcloud status",
+    "webhook": "tgcloud webhook",
+    "smoke": "tgcloud run handlers/message '{\"chat\":{\"id\":1},\"from\":{\"id\":1},\"text\":\"/start\"}'"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "latest"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

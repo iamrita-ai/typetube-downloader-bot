@@ -1,0 +1,85 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: lint + tests (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Tests (pytest)
+        env:
+          BOT_TOKEN: "123456:CI-TOKEN"
+          OWNER_ID: "1"
+          MODE: polling
+        run: python -m pytest -q
+
+  docker:
+    name: docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: typetube-downloader-bot:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image
+        run: |
+          docker run -d --name bot \
+            -e BOT_TOKEN=123456:CI -e OWNER_ID=1 -e MODE=polling \
+            -e WORK_DIR=/tmp/typetube-work \
+            typetube-downloader-bot:ci
+          sleep 6
+          docker logs bot || true
+          docker rm -f bot
+
+  config:
+    name: config files are valid
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate YAML
+        run: |
+          python -m pip install --quiet pyyaml
+          python - <<'PY'
+          import pathlib, yaml, sys
+          bad = 0
+          for path in pathlib.Path(".").rglob("*.yml"):
+              if ".git/" in str(path):
+                  continue
+              try:
+                  yaml.safe_load(path.read_text())
+                  print(f"ok   {path}")
+              except Exception as exc:
+                  print(f"FAIL {path}: {exc}")
+                  bad = 1
+          sys.exit(bad)
+          PY

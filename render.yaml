@@ -1,0 +1,51 @@
+# ---------------------------------------------------------------------------
+#  Render Blueprint — one-click deploy
+#  Dashboard: New + -> Blueprint -> pick this repo
+#  Docs: https://render.com/docs/blueprint-spec
+# ---------------------------------------------------------------------------
+services:
+  - type: web
+    name: typetube-downloader-bot
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter            # free works too, but sleeps after 15 min idle
+    region: singapore        # closest to the TypeTube cluster (lower latency)
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: MODE
+        value: webhook
+      - key: PORT
+        value: 8080
+      - key: LOG_LEVEL
+        value: INFO
+
+      # --- secrets: set these in the Render dashboard (sync:false) ---
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false          # https://typetube-downloader-bot.onrender.com
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: TYPETUBE_API_KEY
+        sync: false
+
+      # --- behaviour ---
+      - key: PROGRESS_MODE
+        value: animation     # animated circular ETA + live caption
+      - key: PROGRESS_INTERVAL
+        value: 9
+      - key: MAX_UPLOAD_MB
+        value: 2000
+      - key: MAX_CONCURRENT_DOWNLOADS
+        value: 3
+      - key: DAILY_QUOTA_PER_USER
+        value: 25
+      - key: PER_USER_COOLDOWN_SECONDS
+        value: 15
+      - key: ENABLE_YTDLP_FALLBACK
+        value: true
+      - key: WORK_DIR
+        value: /tmp/typetube-work

@@ -1,0 +1,239 @@
+<div align="center">
+
+# 🎬 TypeTube Downloader Bot
+
+**A professional, serverless-first Telegram media downloader.**
+TypeTube engine (18 platforms) with an automatic **yt-dlp fallback**, live **ETA progress cards**,
+**2 GB uploads**, and **owner-only telemetry**.
+
+[![CI](https://github.com/iamrita-ai/typetube-downloader-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/iamrita-ai/typetube-downloader-bot/actions/workflows/ci.yml)
+[![Deploy to Render](https://img.shields.io/badge/deploy-Render-46E3B7?logo=render&logoColor=white)](docs/DEPLOY_RENDER.md)
+[![Termux](https://img.shields.io/badge/run-on%20Termux-000000?logo=android&logoColor=white)](docs/DEPLOY_TERMUX.md)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-59%20passing-brightgreen.svg)](tests)
+
+</div>
+
+---
+
+## Why this bot
+
+Most downloader bots spam you with six messages per download, hammer the Telegram API until it
+rate-limits them, and die when one extractor breaks. This one is built the other way around:
+
+| | |
+|---|---|
+| 🧠 **Dual engine** | [TypeTube](https://github.com/PlayeonX/TypeTube-Py) resolves 18 platforms first; if it fails, the same request is transparently retried with **yt-dlp** — the user never sees an error they can't act on. |
+| ⏳ **One live ETA card** | A single message is edited in place with a circular gauge, progress bar, `done MB / total MB`, percentage, live speed and a countdown. Deliberately **throttled** (default 9 s) so the bot never gets flood-waited. |
+| 🎞️ **Real animation** | Optional GIF spinner (`PROGRESS_MODE=animation`) that plays while the caption streams live numbers. |
+| 📦 **2 GB per file** | Works with the public API (auto-splits above 50 MB) *and* with a self-hosted Bot API server for true 2000 MB uploads. |
+| 🔒 **Silent backend** | Users only ever see friendly copy. Engine names, stack traces, quotas, logs and traffic stats go to the **owner's DM only**. |
+| ☁️ **Serverless ready** | Webhook + `/healthz` design for Render (and any container host), plus a polling mode for Termux/VPS. |
+| 🧪 **Tested** | 59 unit tests over the ETA renderer, split planner, fallback logic, settings guards and callbacks. |
+
+---
+
+## 60-second quickstart
+
+```bash
+git clone https://github.com/iamrita-ai/typetube-downloader-bot.git
+cd typetube-downloader-bot
+
+python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+
+cp .env.example .env
+#   BOT_TOKEN  -> @BotFather
+#   OWNER_ID   -> your id from @userinfobot
+#   MODE=polling for the first run
+
+python -m app            # or: make dev
+```
+
+Open your bot in Telegram, press **Start**, paste a link, pick a format. That's it.
+
+> `ffmpeg` is required for muxing, thumbnails and lossless splitting:
+> `sudo apt install ffmpeg` · `brew install ffmpeg` · `pkg install ffmpeg` (Termux)
+
+---
+
+## Deployment guides
+
+Every guide is step-by-step, from a blank machine to a live bot.
+
+| Target | Use it when | Guide |
+|---|---|---|
+| 🟢 **Render** (recommended, free tier works) | You want a public HTTPS bot with zero server maintenance | **[docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md)** |
+| 📱 **Termux (Android)** | You want to run the bot from your phone, no PC needed | **[docs/DEPLOY_TERMUX.md](docs/DEPLOY_TERMUX.md)** |
+| 🖥️ **VPS + systemd** | You want full control and true 2 GB uploads | **[docs/DEPLOY_VPS.md](docs/DEPLOY_VPS.md)** |
+| ☁️ **Telegram Serverless (`tgcloud`)** | You want Telegram to host the front door | **[docs/DEPLOY_TELEGRAM_SERVERLESS.md](docs/DEPLOY_TELEGRAM_SERVERLESS.md)** |
+
+> ⚠️ **Honest note about Telegram Serverless.** Telegram's new
+> [Serverless platform](https://core.telegram.org/bots/serverless) runs **JavaScript only**, has
+> **no filesystem**, **no npm packages** and **cannot upload files** from a handler. A Python
+> downloader that writes multi-hundred-MB files cannot run there — anyone who claims otherwise is
+> guessing. This repo instead ships a **documented hybrid**: a tiny `tgcloud` module (in
+> [`serverless-tgcloud/`](serverless-tgcloud)) that runs on Telegram's infrastructure and forwards
+> download requests to the Python worker on Render. Read
+> [the guide](docs/DEPLOY_TELEGRAM_SERVERLESS.md) for the exact steps and the trade-offs.
+
+---
+
+## The ETA card
+
+```
+📥 Downloading…
+⠸ ◐ ████████░░░░░░░░ 49.5%
+📦 24.60 MB of 49.69 MB
+⚡ 3.05 MB/s   ⏳ ETA 00:08
+
+🔗 https://youtu.be/dQw4w9WgXcQ
+⟳ refreshing on a delay to keep the bot fast for everyone
+```
+
+* **Circular gauge** (`○ ◔ ◐ ◓ ◕ ●`) + **block bar** + **percentage** in one glance.
+* **`done MB of total MB`** exactly as asked — never a bare percentage.
+* **ETA countdown** derived from engine byte counters, with a fallback estimate when an engine
+  only reports a percentage.
+* **Upload stage** is estimated from a calibrated EMA of measured throughput (Telegram's HTTP
+  client doesn't expose uploaded bytes), capped at 97 % until the API confirms the send.
+* **Delay by design**: `PROGRESS_INTERVAL` (default **9 s**, hard minimum 3 s) plus automatic
+  `TelegramRetryAfter` obedience. One card, one edit every few seconds, zero flood-waits.
+  Details: [docs/PROGRESS_AND_ETA.md](docs/PROGRESS_AND_ETA.md).
+
+---
+
+## Owner-only backend reporting
+
+Users see:
+
+> 😕 **That one didn't work.** I couldn't fetch this link…
+
+You see (DM, owner only):
+
+```
+❌ JOB FAILED
+id 9f2c1ab4 · user 7712…
+url https://youtu.be/…
+error yt-dlp: HTTP Error 403: Forbidden
+
+Attempts
+• typetube: download failed: stream expired
+• yt-dlp: HTTP Error 403: Forbidden
+```
+
+| Command | What it returns |
+|---|---|
+| `/owner` | Owner console with buttons (stats · jobs · logs · quota) |
+| `/stats` | Uptime, active jobs, users, jobs ok/failed, GB delivered, engine health, disk, config |
+| `/jobs` | Live job table: id, user, kind, quality, stage, age |
+| `/logs` | Last N log records from the in-memory ring buffer (no disk needed) |
+| `/quota` | Remaining TypeTube API quota |
+| `/broadcast <text>` | Message every user that ever started the bot |
+
+Any non-owner who tries these gets `🔒 That command belongs to the bot owner.` — and every
+`ERROR`-level log line is pushed to the owner's DM by a deduplicating background worker.
+
+---
+
+## Configuration
+
+All settings are environment variables — full table in
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BOT_TOKEN` | **required** | Bot token from @BotFather |
+| `OWNER_ID` | **required** | Your numeric Telegram id — all backend info goes here |
+| `MODE` | `webhook` | `webhook` (Render/VPS) or `polling` (Termux/local) |
+| `PUBLIC_BASE_URL` | — | Public HTTPS URL, required in webhook mode |
+| `WEBHOOK_SECRET` | auto | Verified against Telegram's `X-Telegram-Bot-Api-Secret-Token` |
+| `TYPETUBE_API_KEY` | — | Free key from [@TypeTubeBot](https://t.me/TypeTubeBot); empty ⇒ yt-dlp only |
+| `MAX_UPLOAD_MB` | `2000` | Ceiling; auto-lowered to 50 MB on the public API |
+| `PROGRESS_INTERVAL` | `9` | Seconds between card edits (min 3) |
+| `PROGRESS_MODE` | `text` | `text` or `animation` (GIF spinner + edited caption) |
+| `MAX_CONCURRENT_DOWNLOADS` | `3` | Global worker slots |
+| `DAILY_QUOTA_PER_USER` | `25` | Fair-use cap per user per day |
+| `PER_USER_COOLDOWN_SECONDS` | `15` | Anti-spam gap between requests |
+| `BOT_API_BASE_URL` | `https://api.telegram.org` | Point at your local Bot API server for 2 GB uploads |
+
+---
+
+## Architecture
+
+```
+Telegram ──webhook──► aiohttp  ──►  Dispatcher (aiogram 3)
+                                     │
+   /start /help /settings ───────────┤  handlers/common.py
+   link → format menu ───────────────┤  handlers/download.py
+   pick/cancel ──────────────────────┤  handlers/callbacks.py
+   /owner /stats /logs ──────────────┤  handlers/owner.py   (owner only)
+                                     ▼
+                             services/jobs.py  ── lifecycle
+                                     │
+                        ┌────────────┴─────────────┐
+                        ▼                          ▼
+              services/pipeline.py        services/uploader.py
+              Typetube ──fallback──► yt-dlp   split → send → report
+                        │                          │
+                        └──── ui/progress.py ◄─────┘
+                              throttled ETA card
+```
+
+Deeper dive: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
+## Project layout
+
+```
+app/
+  config.py              typed settings, secret-safe
+  main.py                webhook aiohttp app + polling + owner alert worker
+  core/                  types, app context, logging & telemetry bridge
+  engines/               typetube_engine.py, ytdlp_engine.py, base.py
+  services/              pipeline (fallback), jobs (lifecycle), uploader, store
+  ui/                    progress card, keyboards, user texts, owner texts
+  utils/                 fmt (bars/ETA), files (split/probe), asyncbridge
+assets/                  eta_download.gif, eta_upload.gif
+docs/                    deployment + configuration + architecture guides
+scripts/                 generate_assets.py
+serverless-tgcloud/      optional Telegram Serverless front-door (JS)
+tests/                   59 unit tests
+```
+
+---
+
+## Security & privacy
+
+* Secrets live in `SecretStr` and never reach logs, `/stats` or error messages.
+* Webhook calls are verified with a secret token; the bot refuses to boot in webhook mode without
+  a public URL.
+* Per-job workspaces under `WORK_DIR` are wiped in a `finally` block — success or failure.
+* The store keeps an anonymous counter only: no links, no titles, no media.
+* `.env`, `cookies.txt` and session files are git-ignored. See [SECURITY.md](SECURITY.md).
+
+---
+
+## Contributing
+
+Bug reports, new engine adapters and doc fixes are welcome — read
+[CONTRIBUTING.md](CONTRIBUTING.md) first. `make test && make lint` must stay green.
+
+```bash
+make install     # dependencies
+make test        # pytest
+make lint        # ruff
+make assets      # regenerate the spinner GIFs
+```
+
+## License & credits
+
+[MIT](LICENSE) © 2026 iamrita-ai.
+
+Built on the shoulders of [aiogram](https://github.com/aiogram/aiogram),
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and
+[TypeTube-Py](https://github.com/PlayeonX/TypeTube-Py). TypeTube is a third-party service — grab
+a free key from [@TypeTubeBot](https://t.me/TypeTubeBot). Download only content you have the right
+to download.

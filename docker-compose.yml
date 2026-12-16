@@ -1,0 +1,51 @@
+# ---------------------------------------------------------------------------
+#  Local / VPS stack with a self-hosted Bot API server (unlocks 2 GB uploads).
+#
+#     cp .env.example .env && fill it in
+#     docker compose up -d --build
+#
+#  Then set in .env:
+#     BOT_API_BASE_URL=http://bot-api:8081
+#     MAX_UPLOAD_MB=2000
+# ---------------------------------------------------------------------------
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      MODE: webhook
+      HOST: 0.0.0.0
+      PORT: 8080
+      BOT_API_BASE_URL: http://bot-api:8081
+      MAX_UPLOAD_MB: 2000
+    ports:
+      - "8080:8080"
+    depends_on:
+      - bot-api
+    volumes:
+      - bot-data:/var/lib/typetube
+
+  # Official Telegram Bot API server: raises the upload ceiling to 2000 MB.
+  bot-api:
+    image: ghcr.io/tdlib/telegram-bot-api:latest
+    restart: unless-stopped
+    command:
+      - "--api-id=${TELEGRAM_API_ID}"
+      - "--api-hash=${TELEGRAM_API_HASH}"
+      - "--local"
+      - "--http-port=8081"
+      - "--http-ip-address=0.0.0.0"
+      - "--dir=/var/lib/telegram-bot-api"
+      - "--max-webhook-connections=40"
+    volumes:
+      - bot-api-data:/var/lib/telegram-bot-api
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/ >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  bot-data:
+  bot-api-data:
