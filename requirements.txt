@@ -11,4 +11,4 @@ typetube>=0.1.0          # primary resolver (18 platforms, pure stdlib)
 yt-dlp>=2025.1.1         # fallback / 1000+ sites
 
 # --- assets ---
-Pillow==11.0.0           # only used by scripts/generate_assets.py
+Pillow==12.3.0           # only used by scripts/generate_assets.py
