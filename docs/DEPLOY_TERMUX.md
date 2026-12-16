@@ -1,7 +1,16 @@
-# 📱 Run the bot on Termux (Android) — step by step
+# 📱 Run the Python worker on Termux (Android) — step by step
 
-No PC, no VPS, no monthly bill: the bot runs inside Termux on your phone using
-long polling (no public URL needed). Tested on Android 11+.
+No PC, no VPS, no monthly bill: the **download worker** runs inside Termux on your
+phone using long polling (no public URL needed). Tested on Android 11+.
+
+> 🧭 **Is this the guide you want?**
+>
+> * **This page** = the bot *lives* on the phone (Termux is the server, `MODE=polling`).
+> * **Deploy to Telegram Serverless from Termux** (Termux is only the CLI, Telegram hosts
+>   the front door) → **[DEPLOY_SERVERLESS_FROM_TERMUX.md](DEPLOY_SERVERLESS_FROM_TERMUX.md)**
+>
+> ⚠️ You cannot do both on the same bot token: polling and the Serverless webhook are
+> both "the consumer", and Telegram allows exactly one. Pick one.
 
 > ⚠️ You need **Termux from F-Droid** (<https://f-droid.org/packages/com.termux/>).
 > The Play Store build is outdated and breaks `pkg install python`.
@@ -183,4 +192,5 @@ chmod +x ~/bot.sh && nohup ~/bot.sh >/dev/null 2>&1 &
 * **No wake lock = silent death**: if the bot stops answering after a few hours, wake lock or
   battery optimisation is the usual cause.
 
-More: [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [CONFIGURATION.md](CONFIGURATION.md)
+More: [DEPLOY_SERVERLESS_FROM_TERMUX.md](DEPLOY_SERVERLESS_FROM_TERMUX.md) (Telegram-hosted
+front door) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [CONFIGURATION.md](CONFIGURATION.md)

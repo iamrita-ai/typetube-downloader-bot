@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — docs
+
+### Added
+- **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
+  **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),
+  including publishing the Python worker from the phone's browser, `tgcloud login/push/
+  webhook sync`, verification, updating, rollback and a Termux-specific troubleshooting table.
+- **`scripts/termux_serverless_deploy.sh`** — guided deploy: checks Node ≥ 18, installs the
+  project-local CLI, refuses to run with placeholder config, verifies credentials, dry-runs a
+  handler, then pushes and syncs the webhook. Supports `--check` for validation only.
+- **`docs/README.md`** — a documentation index with a decision tree so "Termux" is never
+  ambiguous again.
+
+### Changed
+- `docs/DEPLOY_TERMUX.md` is now explicitly *"run the Python worker on the phone"* with a
+  banner pointing to the Serverless-from-Termux guide (and the one-consumer-per-token warning).
+- `docs/DEPLOY_TELEGRAM_SERVERLESS.md` uses the real CLI flow (`npm install`, `tgcloud login`,
+  `tgcloud run` before `push`, `tgcloud webhook sync`) and links the Termux variant.
+- `serverless-tgcloud/README.md` gained the Termux quick path and the script reference.
+- README deployment table now separates "Serverless deployed from Termux" from "worker on
+  Termux".
+
 ## [1.1.0] — 2026-12-16
 
 ### Added

@@ -65,14 +65,21 @@ Open your bot in Telegram, press **Start**, paste a link, pick a format. That's 
 
 ## Deployment guides
 
-Every guide is step-by-step, from a blank machine to a live bot.
+Every guide is step-by-step, from a blank machine to a live bot. **No PC? Start with the
+Termux → Serverless guide** — it deploys straight from an Android phone.
+
+> 🧭 Confused about which Termux guide you need? *"Deploy **to** Telegram Serverless **with**
+> Termux"* → `DEPLOY_SERVERLESS_FROM_TERMUX.md` (Termux is just the CLI). *"Run the bot **on**
+> Termux"* → `DEPLOY_TERMUX.md` (the phone is the server). Full index:
+> [docs/README.md](docs/README.md).
 
 | Target | Use it when | Guide |
 |---|---|---|
 | 🟢 **Render** (recommended, free tier works) | You want a public HTTPS bot with zero server maintenance | **[docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md)** |
-| 📱 **Termux (Android)** | You want to run the bot from your phone, no PC needed | **[docs/DEPLOY_TERMUX.md](docs/DEPLOY_TERMUX.md)** |
+| 📱➜☁️ **Telegram Serverless, deployed from Termux** | **Phone only**, and you want Telegram to host the bot's backend | **[docs/DEPLOY_SERVERLESS_FROM_TERMUX.md](docs/DEPLOY_SERVERLESS_FROM_TERMUX.md)** |
+| 📱 **Termux (Android)** | You want the bot to *live* on your phone (long polling, no PC) | **[docs/DEPLOY_TERMUX.md](docs/DEPLOY_TERMUX.md)** |
 | 🖥️ **VPS + systemd** | You want full control and true 2 GB uploads | **[docs/DEPLOY_VPS.md](docs/DEPLOY_VPS.md)** |
-| ☁️ **Telegram Serverless (`tgcloud`)** | You want Telegram to host the front door | **[docs/DEPLOY_TELEGRAM_SERVERLESS.md](docs/DEPLOY_TELEGRAM_SERVERLESS.md)** |
+| ☁️ **Telegram Serverless (`tgcloud`)** | You want the concepts, patterns and quotas | **[docs/DEPLOY_TELEGRAM_SERVERLESS.md](docs/DEPLOY_TELEGRAM_SERVERLESS.md)** |
 
 > ⚠️ **Honest note about Telegram Serverless.** Telegram's new
 > [Serverless platform](https://core.telegram.org/bots/serverless) runs **JavaScript only**, has
@@ -240,9 +247,10 @@ app/
   utils/                 fmt (bars/ETA), files (split/probe), asyncbridge
 assets/                  eta_download.gif, eta_upload.gif
 bridge/typetube_node/    Node bridge (index.mjs) for the no-cli JavaScript SDK
-docs/                    deployment + configuration + architecture guides
+docs/                    guide index + Render/Termux/Serverless/VPS + reference
 scripts/                 generate_assets.py
 serverless-tgcloud/      optional Telegram Serverless front-door (JS)
+scripts/termux_serverless_deploy.sh   guided phone deploy (checks → push → webhook)
 tests/                   86 unit tests
 ```
 
@@ -270,6 +278,9 @@ make bridge      # node dependencies for the middle engine
 make test        # pytest
 make lint        # ruff
 make assets      # regenerate the spinner GIFs
+
+# Deploying from an Android phone? One guided command:
+bash scripts/termux_serverless_deploy.sh
 ```
 
 ## License & credits

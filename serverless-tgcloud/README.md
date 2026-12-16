@@ -8,7 +8,12 @@ downloader in this repository.
 upload files, so the Python engine cannot live there. This module is the *face*;
 the worker in `app/` stays the *hands*.
 
-Full walkthrough: [../docs/DEPLOY_TELEGRAM_SERVERLESS.md](../docs/DEPLOY_TELEGRAM_SERVERLESS.md)
+Full walkthroughs:
+
+* 📱 **From your phone with Termux** (deploy target = Telegram Serverless) →
+  [../docs/DEPLOY_SERVERLESS_FROM_TERMUX.md](../docs/DEPLOY_SERVERLESS_FROM_TERMUX.md)
+* 🖥️ Concepts, patterns and quotas →
+  [../docs/DEPLOY_TELEGRAM_SERVERLESS.md](../docs/DEPLOY_TELEGRAM_SERVERLESS.md)
 
 ```
 serverless-tgcloud/
@@ -27,10 +32,20 @@ serverless-tgcloud/
 
 ```bash
 cd serverless-tgcloud
+npm install                       # local @tgcloud/cli (Node 18+)
 npx tgcloud login                 # CLI Access token from @BotFather -> Serverless
-nano tgcloud/lib/config.js        # set WORKER_URL, WEBHOOK_SECRET, BOT_USERNAME
+nano tgcloud/lib/config.js        # WORKER_URL, WEBHOOK_SECRET, BOT_USERNAME
+npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
 npx tgcloud push                  # deploy the modules
-npx tgcloud webhook               # route Telegram updates here
+npx tgcloud webhook sync          # route Telegram updates here
+npx tgcloud webhook               # expect: in sync
+```
+
+Or run the guided script from the repository root (checks Node, deps, config placeholders,
+credentials, dry-run, push, webhook):
+
+```bash
+bash scripts/termux_serverless_deploy.sh
 ```
 
 On the Python worker set:

@@ -6,6 +6,11 @@ AI guide: <https://core.telegram.org/bots/serverless#building-with-ai>
 This page tells you **exactly** what Telegram Serverless can and cannot do for a
 media downloader, and gives you a hybrid setup that actually works.
 
+> 📱 **Deploying from your phone?** Every command here has a Termux equivalent, with
+> Android-specific checks, clipboard tips, `termux-wake-lock`, tmux and a one-command
+> script → **[DEPLOY_SERVERLESS_FROM_TERMUX.md](DEPLOY_SERVERLESS_FROM_TERMUX.md)**
+> (that guide also covers publishing the Python worker from the phone's browser).
+
 ---
 
 ## 1 · What Telegram Serverless is
@@ -111,10 +116,16 @@ Redeploy. `/healthz` must still answer — that proves the endpoint is served.
 
 ```bash
 cd serverless-tgcloud
-npm install -g @tgcloud/cli      # or use npx tgcloud ...
-export TGCLOUD_TOKEN="app<id>:<secret>"   # for CI; interactively: npx tgcloud login
+npm install                      # installs @tgcloud/cli locally (declared in package.json)
+npx tgcloud login                # paste app<id>:<secret> from BotFather
+# non-interactive / CI alternative:
+# export TGCLOUD_TOKEN="app<id>:<secret>"
+
 npx tgcloud status
 ```
+
+The CLI needs **Node 18+**. The token lives in `serverless-tgcloud/.tgcloud/` (git-ignored);
+it is a *separate* token from the bot API token.
 
 ### Step 4 — point the module at your worker
 
@@ -129,10 +140,14 @@ export const BOT_USERNAME = "your_bot_username";   // without @
 ### Step 5 — deploy
 
 ```bash
-npx tgcloud push       # uploads tgcloud/handlers/*.js and lib/*.js
-npx tgcloud webhook    # let Telegram route updates to the Serverless project
 npx tgcloud run handlers/message '{ "chat": { "id": 1 }, "from": { "id": 1 }, "text": "/start" }'
+npx tgcloud push        # uploads tgcloud/handlers/*.js and lib/*.js
+npx tgcloud webhook sync  # point the webhook at the cloud + refresh allowed_updates
+npx tgcloud webhook     # must report "in sync with your deployed handlers"
 ```
+
+Run `run` **before** `push`: it executes your local modules on the platform and prints the
+console output, so you catch mistakes without deploying.
 
 `tgcloud run` prints the handler's console output **and** the response — do this
 before pushing if you want to be sure.
@@ -174,4 +189,5 @@ and it is what this repository ships.
 * If Telegram reports `409 Conflict` in the worker logs, the front door and worker
   are both trying to own the webhook: set `SET_WEBHOOK=false` on the worker.
 
-More: [ARCHITECTURE.md](ARCHITECTURE.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+More: [DEPLOY_SERVERLESS_FROM_TERMUX.md](DEPLOY_SERVERLESS_FROM_TERMUX.md) ·
+[ARCHITECTURE.md](ARCHITECTURE.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
