@@ -102,7 +102,29 @@ C. Both               (not recommended)       ── only if you want Serverless
 
 ---
 
-## 6 · Honest expectations
+## 6 · "Why not just set the limit to 2048 MB?"
+
+Because these are not settings of the bot — they are the size of the pipe:
+
+| You might expect | Reality inside a Serverless isolate |
+|---|---|
+| `bufferMaxMb: 2048` unlocks 2 GB | 2 GB is **68×** the ~30 MB outbound-response cap and ~16× the ~128 MiB heap. The isolate dies long before the first GB. |
+| "Telegram allows 2 GB, so the bot can" | The **public** Bot API takes **50 MB** per upload. 2 GB exists only with a **self-hosted** Bot API server (`api_id` + `api_hash` + Docker + disk) — i.e. a machine. |
+| "Streaming avoids the limit" | Streaming lowers *memory use*, not the *response cap*: the whole body still has to pass through one response. |
+
+What the code does with a wishful value: `lib/delivery.js` **clamps**
+`urlDeliveryMaxMb` to 20 and `bufferMaxMb` to 30, then refuses with an honest
+message instead of crashing mid-transfer. Raising the numbers is allowed; going
+past the pipe is not possible in this runtime.
+
+**If you genuinely need 2 GB**, that is a different deployment, not a config
+tweak: VPS + local Bot API server → [`DEPLOY_VPS.md`](DEPLOY_VPS.md). Files up
+to 50 MB are enough for most people and fit a Render **Web Service** →
+[`DEPLOY_RENDER.md`](DEPLOY_RENDER.md).
+
+---
+
+## 7 · Honest expectations
 
 * A 15 MB video arrives in a second or two (Telegram fetches it from the CDN).
 * A 24 MB video takes as long as the isolate needs to move 24 MB twice

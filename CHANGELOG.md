@@ -53,6 +53,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - Troubleshooting gained the stale-clone signature (`typetube-serverless-frontdoor@1.0.0`,
   `tgcloud/lib/forward.js` in `status`) → `git pull && npm install && npm test`.
 
+### Changed (limits are clamped, not wished away)
+
+- `lib/delivery.js` exports `HARD_URL_CAP_MB` (20) and `HARD_BUFFER_CAP_MB` (30)
+  and clamps `urlDeliveryMaxMb` / `bufferMaxMb` to them, so a `bufferMaxMb: 2048`
+  produces an honest refusal instead of an out-of-memory death mid-transfer.
+- `docs/WHY_SERVERLESS_ONLY.md` gained a "why not just set 2048 MB" section with
+  the arithmetic (68× the response cap, 16× the heap, 50 MB public upload cap).
+
 ### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
   **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),

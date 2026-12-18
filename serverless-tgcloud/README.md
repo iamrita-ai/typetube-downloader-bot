@@ -23,6 +23,7 @@ built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 | Files up to **19 MB** | ✅ instant | Delivered by URL: Telegram downloads it, we move zero bytes |
 | Files **19–28 MB** | ✅ slower | Streamed through the isolate and uploaded as bytes |
 | Files above **28 MB** | ❌ | Hard ceiling of this runtime — see below |
+| Any 2 GB file | ❌ | Not possible on Serverless by anyone: the public Bot API caps uploads at 50 MB, and 2 GB needs a self-hosted Bot API server on a real machine |
 | Live progress: MB done/total, %, speed, ETA | ✅ | Real byte counters while streaming |
 | ETA GIF during download and upload | ✅ optional | Uses a `file_id` you upload once (`/gifid`) |
 | Instant owner alerts, `/diag` | ✅ | Owner-only, nothing leaks to users |

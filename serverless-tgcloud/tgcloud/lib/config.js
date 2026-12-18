@@ -25,7 +25,9 @@ export const config = {
   /** Files at or below this size are delivered by URL (no memory, no CPU). */
   urlDeliveryMaxMb: 19,
 
-  /** Files up to this size are streamed into the isolate and uploaded. */
+  /** Files up to this size are streamed into the isolate and uploaded.
+   *  The runtime ceiling is ~30 MB (outbound response) — `lib/delivery.js`
+   *  clamps anything larger, so setting 2048 here does not enable 2 GB files. */
   bufferMaxMb: 28,
 
   // --- behaviour -----------------------------------------------------------

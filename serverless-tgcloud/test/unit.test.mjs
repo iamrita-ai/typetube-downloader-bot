@@ -160,6 +160,16 @@ test("decide() routes by size and falls back sensibly", () => {
   assert.equal(decide({ bytes: 5 * MB, urlMaxMb: 19, bufferMaxMb: 28, urlFailed: true }).mode, "buffer");
 });
 
+test("decide() clamps a wishful bufferMaxMb to what the runtime can move", () => {
+  // "just set 2048" is not a thing: ~30 MB is the ceiling of the pipe
+  const plan = decide({ bytes: 2048 * MB, urlMaxMb: 19, bufferMaxMb: 2048 });
+  assert.equal(plan.mode, "too_big");
+  assert.equal(plan.limitBytes, 30 * MB);
+
+  const urlPlan = decide({ bytes: 25 * MB, urlMaxMb: 200, bufferMaxMb: 2048 });
+  assert.equal(urlPlan.mode, "buffer", "URL route can never be asked for more than 20 MB");
+});
+
 test("estimateSeconds() and tooBigMessage() speak plainly", () => {
   assert.equal(estimateSeconds(0), 0);
   assert.equal(estimateSeconds(3 * MB), 3);

@@ -1,5 +1,13 @@
 // Which delivery route to take for one file. Pure function, unit-tested.
 
+/**
+ * Hard ceilings of this runtime. Not preferences: an outbound response is capped
+ * around 30 MB and the isolate heap around 128 MiB, so a larger `bufferMaxMb`
+ * would only turn a clear refusal into an out-of-memory crash.
+ */
+export const HARD_URL_CAP_MB = 20;
+export const HARD_BUFFER_CAP_MB = 30;
+
 /** @typedef {"url"|"buffer"|"too_big"|"unknown"} Mode */
 
 /**
@@ -7,8 +15,8 @@
  * @returns {{mode: Mode, reason: string, limitBytes: number}}
  */
 export function decide(input) {
-  const urlMax = Math.max(1, Number(input.urlMaxMb) || 19) * 1024 * 1024;
-  const bufferMax = Math.max(1, Number(input.bufferMaxMb) || 28) * 1024 * 1024;
+  const urlMax = Math.min(HARD_URL_CAP_MB, Math.max(1, Number(input.urlMaxMb) || 19)) * 1024 * 1024;
+  const bufferMax = Math.min(HARD_BUFFER_CAP_MB, Math.max(1, Number(input.bufferMaxMb) || 28)) * 1024 * 1024;
   const size = Number(input.bytes);
 
   if (!Number.isFinite(size) || size <= 0) {
