@@ -61,6 +61,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - `docs/WHY_SERVERLESS_ONLY.md` gained a "why not just set 2048 MB" section with
   the arithmetic (68× the response cap, 16× the heap, 50 MB public upload cap).
 
+### Added (`scripts/check_serverless_tree.sh`)
+
+- One command answers "is my clone really v2?": prints the remote, branch and
+  commit, checks the package name, the 13 v2 modules, the absence of
+  `lib/forward.js`, whether `config.js` still holds placeholders or the v1
+  `WORKER_URL`, and whether the CLI is installed.
+- Distinguishes a *stale tree* (must be repaired) from *unfilled config*
+  (tree is fine, two values missing), and `--fix` repairs a git clone with
+  `fetch` + `reset --hard origin/main` + `clean`.
+
 ### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
   **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),

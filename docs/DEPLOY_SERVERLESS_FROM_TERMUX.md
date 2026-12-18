@@ -281,6 +281,19 @@ locally are deleted in the cloud too** — that is the point, but it also means
 | No `/diag` reply | `ownerId` is still 0 | `/id`, paste, `push` |
 | `resolve: NO_KEY` in `/diag` | key missing/placeholder | `config.js` |
 
+Is the clone itself the problem? One command tells you:
+
+```bash
+cd ~/typetube-downloader-bot
+bash scripts/check_serverless_tree.sh          # diagnose
+bash scripts/check_serverless_tree.sh --fix    # repair a git clone
+```
+
+It checks the commit, the package name (`typetube-serverless-bot` = v2), all 13
+v2 modules, that `tgcloud/lib/forward.js` is gone, and whether `config.js` still
+holds placeholders. Stale trees are the #1 cause of
+`does not provide an export named 'FORWARD_TIMEOUT_MS'`.
+
 Deeper diagnostics:
 
 ```bash
