@@ -1,0 +1,26 @@
+{
+  "name": "typetube-downloader-bot",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Convenience entry point so the Telegram Serverless CLI can be driven from the repository root. The bot itself is JavaScript in serverless-tgcloud/, the optional worker is Python in app/.",
+  "scripts": {
+    "postinstall": "npm --prefix serverless-tgcloud install --no-audit --no-fund",
+    "test": "npm --prefix serverless-tgcloud test",
+    "doctor": "npm --prefix serverless-tgcloud run doctor",
+    "login": "npm --prefix serverless-tgcloud run login",
+    "status": "npm --prefix serverless-tgcloud run status",
+    "push": "npm --prefix serverless-tgcloud run push",
+    "deploy": "npm --prefix serverless-tgcloud run deploy",
+    "webhook": "npm --prefix serverless-tgcloud run webhook",
+    "webhook:sync": "npm --prefix serverless-tgcloud run webhook:sync",
+    "smoke": "npm --prefix serverless-tgcloud run smoke",
+    "smoke:resolve": "npm --prefix serverless-tgcloud run smoke:resolve",
+    "tasks": "npm --prefix serverless-tgcloud run tasks"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

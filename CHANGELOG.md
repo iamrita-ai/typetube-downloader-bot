@@ -90,6 +90,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   to `push` + `webhook sync` + `webhook`, refusing to deploy if the config is
   still placeholder-only.
 
+### Added (root entry point — the folder no longer matters)
+
+- `package.json` at the repository root: `npm install` also installs the
+  Serverless subproject (postinstall), and `npm run push|deploy|webhook|status|…`
+  delegate into `serverless-tgcloud/`. With a local `.bin/tgcloud` present, even
+  a bare `npx tgcloud` at the root resolves **our** CLI (0.3.0) instead of the
+  unrelated npm package with the same name.
+- `tgcloud.sh` at the repository root: `./tgcloud.sh push`, `./tgcloud.sh webhook
+  sync`, `./tgcloud.sh deploy` — it `cd`s for you and installs the CLI on first
+  use.
+
 ### Added (npx-free scripts)
 
 - `npm run doctor` (CLI version + tests), `npm run deploy`

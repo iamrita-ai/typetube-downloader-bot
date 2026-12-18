@@ -62,6 +62,11 @@ termux-wake-lock
 
 ## 3 · Get the code
 
+> You never need to remember `cd serverless-tgcloud` again: every command below
+> also works from the repository root as `./tgcloud.sh <command>` or
+> `npm run <script>`.
+
+
 ```bash
 cd ~
 git clone https://github.com/iamrita-ai/typetube-downloader-bot.git
@@ -191,9 +196,10 @@ If it says `resolved: false`, look at `code` (`NO_KEY` = placeholder key,
 > commands and prints `unknown command 'push'`. The `npm run` forms always use the
 > CLI installed in this folder.
 
-Now deploy:
+Now deploy (from **either** folder):
 
 ```bash
+# inside serverless-tgcloud/:
 npm run status          # what changed (first run may warn "No local snapshot")
 npm run push            # handlers + tasks + lib, all of tgcloud/
 npm run webhook:sync
@@ -201,6 +207,10 @@ npm run webhook         # must say: in sync
 
 # all three at once:
 npm run deploy
+
+# ... or from the repository root, if that is where you are:
+cd ~/typetube-downloader-bot
+./tgcloud.sh deploy
 ```
 
 `push` deploys **everything** under `tgcloud/`, including `tasks/`. A partial

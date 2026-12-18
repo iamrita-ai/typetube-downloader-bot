@@ -63,6 +63,31 @@ Open your bot in Telegram, press **Start**, paste a link, pick a format. That's 
 
 ---
 
+## ☁️ Deploy the Serverless bot (works from the repo root)
+
+The Serverless bot is a small Node project in [`serverless-tgcloud/`](serverless-tgcloud).
+Two entry points exist so the folder you are standing in never matters:
+
+```bash
+# from the repository root — the wrapper cds for you
+./tgcloud.sh deploy            # = push + webhook sync + webhook
+
+# or through npm (installs the subproject automatically on first run)
+npm install                    # postinstall sets up serverless-tgcloud/
+npm run push
+npm run webhook:sync
+npm run webhook
+```
+
+`npm run <script>` and `./tgcloud.sh <cmd>` always use the CLI installed in
+`serverless-tgcloud/`. Typing a bare `npx tgcloud` at the root is the only way to
+get it wrong: npm then resolves an **unrelated package that is also called
+`tgcloud`**, which has no `push`/`status`/`webhook` commands.
+
+Full walkthrough: [docs/DEPLOY_SERVERLESS_FROM_TERMUX.md](docs/DEPLOY_SERVERLESS_FROM_TERMUX.md).
+
+---
+
 ## Deployment guides
 
 Every guide is step-by-step, from a blank machine to a live bot. **No PC? Start with the
