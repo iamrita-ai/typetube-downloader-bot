@@ -288,6 +288,17 @@ curl -fsSL https://raw.githubusercontent.com/iamrita-ai/typetube-downloader-bot/
 # -> ~/typetube-serverless-v2, CLI installed, tests run, next steps printed
 ```
 
+**Guaranteed, one line, no git, no scripts** — replaces `tgcloud/` and
+`package.json` in the folder you are standing in (your `.tgcloud` login and a
+filled `config.js` survive):
+
+```bash
+[ -f tgcloud/lib/config.js ] && grep -q ownerId tgcloud/lib/config.js && cp tgcloud/lib/config.js /tmp/oldcfg.js; rm -rf tgcloud && T=$(mktemp -d) && curl -fsSL https://codeload.github.com/iamrita-ai/typetube-downloader-bot/tar.gz/refs/heads/main | tar xz -C "$T" && cp -R "$T"/typetube-downloader-bot-main/serverless-tgcloud/tgcloud . && cp "$T"/typetube-downloader-bot-main/serverless-tgcloud/package.json "$T"/typetube-downloader-bot-main/serverless-tgcloud/package-lock.json . && rm -rf "$T" && [ -f /tmp/oldcfg.js ] && cp /tmp/oldcfg.js tgcloud/lib/config.js; npm install --no-audit --no-fund && ls tgcloud/lib
+```
+
+Expect **10 files** in `tgcloud/lib` and **no `forward.js`**; then
+`npx tgcloud push` lists 13 modules.
+
 Is the clone itself the problem? One command tells you:
 
 ```bash
