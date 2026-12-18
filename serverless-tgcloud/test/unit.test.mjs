@@ -217,3 +217,39 @@ test("renderQueued() avoids promising a size it does not know", () => {
   assert.match(text, /Preparing video/);
   assert.match(text, /checking size/);
 });
+
+test("config.js exports the legacy v1 names, so a stray forward.js cannot break push", async () => {
+  const cfg = await import("../tgcloud/lib/config.js");
+  assert.equal(typeof cfg.FORWARD_TIMEOUT_MS, "number");
+  assert.equal(cfg.FORWARD_TIMEOUT_MS, 4000);
+  assert.equal(cfg.FORWARD_TIMEOUT_MS, cfg.config.forwardTimeoutMs);
+  assert.equal(typeof cfg.WORKER_URL, "string");
+  assert.equal(typeof cfg.WEBHOOK_SECRET, "string");
+  assert.equal(cfg.FORWARD_UPDATES, false);
+  // v1 handlers imported these too
+  for (const name of ["BOT_USERNAME", "URL_DELIVERY_MAX_MB", "BUFFER_MAX_MB", "OWNER_ID"]) {
+    assert.ok(name in cfg, `missing legacy export ${name}`);
+  }
+});
+
+test("a v1 forward.js module still loads against the current config", async () => {
+  // exactly what the old front door imported; written next to the real config
+  const { writeFileSync, rmSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const { dirname, join } = await import("node:path");
+  const here = dirname(fileURLToPath(import.meta.url));
+  const file = join(here, ".legacy-forward.tmp.mjs");
+  writeFileSync(
+    file,
+    `import { FORWARD_TIMEOUT_MS, WEBHOOK_SECRET, WORKER_URL } from "../tgcloud/lib/config.js";
+export default { FORWARD_TIMEOUT_MS, WEBHOOK_SECRET, WORKER_URL };`,
+  );
+  try {
+    const mod = await import(`${file}?v=${Date.now()}`);
+    assert.equal(mod.default.FORWARD_TIMEOUT_MS, 4000);
+    assert.equal(mod.default.WORKER_URL, "");
+    assert.equal(mod.default.WEBHOOK_SECRET, "");
+  } finally {
+    rmSync(file, { force: true });
+  }
+});

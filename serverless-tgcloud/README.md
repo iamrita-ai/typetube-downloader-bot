@@ -167,4 +167,5 @@ committed, never deployed) and runs `node --test test/`:
 | "not configured on this bot yet" | no API key | `config.js` → `typetubeKey` |
 | Files > 19 MB feel slow | they are streamed through the isolate | that is the `bufferMaxMb` route |
 | `file is too big` from Telegram | the source is bigger than its URL cap | lower quality or use audio |
+| `does not provide an export named 'FORWARD_TIMEOUT_MS'` | a v1 `lib/forward.js` is still on disk (push parses every file) | `config.js` exports the legacy names now, but delete the file: `rm tgcloud/lib/forward.js` |
 | Nothing happens at all | webhook not synced | `npx tgcloud webhook sync`, then `npx tgcloud webhook` |

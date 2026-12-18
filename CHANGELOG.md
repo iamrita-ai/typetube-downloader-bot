@@ -90,6 +90,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   to `push` + `webhook sync` + `webhook`, refusing to deploy if the config is
   still placeholder-only.
 
+### Fixed (legacy exports in `config.js`)
+
+- `tgcloud/lib/config.js` now also exports the **v1 names**:
+  `FORWARD_TIMEOUT_MS` (default `4000`), `WORKER_URL`, `WEBHOOK_SECRET`,
+  `FORWARD_UPDATES` (default `false`) plus `BOT_USERNAME`, `OWNER_ID`,
+  `URL_DELIVERY_MAX_MB`, `BUFFER_MAX_MB`, … as aliases of the `config` object.
+  `tgcloud push` parses *every* file under `tgcloud/`, so a leftover v1
+  `lib/forward.js` used to abort the whole deploy with
+  `does not provide an export named 'FORWARD_TIMEOUT_MS'`. It no longer can.
+- New `config` keys `forwardTimeoutMs`, `workerUrl`, `webhookSecret`,
+  `forwardUpdates` document that nothing in v2 forwards anywhere (they are inert
+  defaults).
+- Two tests: the legacy names exist and are wired to `config`, and a real v1
+  `forward.js` module imports cleanly against the current `config.js` (42 checks).
+
 ### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
   **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),

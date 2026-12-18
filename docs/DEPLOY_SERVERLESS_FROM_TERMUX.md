@@ -271,7 +271,7 @@ locally are deleted in the cloud too** — that is the point, but it also means
 | `TGCLOUD_TOKEN has invalid format` | placeholder pasted, or a stale/truncated value | `unset TGCLOUD_TOKEN` → `npx tgcloud login`, or export a real `app<number>:<secret>` |
 | `Linked to app<id> (from env)` in `status` | the variable is winning over your login | same fix: `unset TGCLOUD_TOKEN` |
 | `npm notice run typetube-serverless-frontdoor@1.0.0` | you are on the **old** code | `git pull && npm install && npm test` (v2 prints `typetube-serverless-bot@2.0.0`) |
-| `status` lists `tgcloud/lib/forward.js` | same: stale clone | `git pull`; that file is gone in v2 |
+| `status` lists `tgcloud/lib/forward.js` | same: stale clone | `git pull`; that file is gone in v2. `config.js` now exports the v1 names so it can no longer abort `push`, but delete it anyway |
 | `npx tgcloud webhook` says *out of sync* | someone called `setWebhook` with the raw token | `npx tgcloud webhook sync` |
 | Buttons say "This offer expired" | the KV entry passed its 1 h TTL | resend the link |
 | `TASK_NOT_FOUND` | `tasks/deliver.js` was never pushed | plain `npx tgcloud push` |

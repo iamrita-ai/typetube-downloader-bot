@@ -43,6 +43,20 @@ export const config = {
   /** Ping the owner instantly on every failed delivery. */
   notifyOwner: true,
 
+  // --- legacy v1 compatibility -------------------------------------------
+  //  A stale `tgcloud/lib/forward.js` (the old "front door" that forwarded
+  //  updates to a Python worker) is parsed by `tgcloud push` even when nothing
+  //  imports it, so it must not crash on a missing export. These keep that file
+  //  loadable. Nothing in v2 forwards anything: they are inert by default.
+  /** ms before the old forwarder gave up on the worker. */
+  forwardTimeoutMs: 4000,
+  /** empty = the old forwarder is disabled (v2 never calls it). */
+  workerUrl: "",
+  /** empty = no shared secret (v2 has no worker to authenticate). */
+  webhookSecret: "",
+  /** false = the old forwarder stays off. */
+  forwardUpdates: false,
+
   // --- optional: ETA GIFs --------------------------------------------------
   //  Serverless cannot host files, but a GIF already on Telegram is just a
   //  file_id — zero bytes for us. Send the GIF to your bot once, read the id
@@ -52,3 +66,29 @@ export const config = {
 };
 
 export default config;
+
+// ---------------------------------------------------------------------------
+//  Legacy v1 named exports.
+//  `lib/forward.js` from v1 does `import { FORWARD_TIMEOUT_MS, WEBHOOK_SECRET,
+//  WORKER_URL } from "./config.js"`; without these, `npx tgcloud push` dies with
+//  "The requested module './config.js' does not provide an export named
+//  'FORWARD_TIMEOUT_MS'" — even though the file is dead code. Keep them.
+// ---------------------------------------------------------------------------
+export const FORWARD_TIMEOUT_MS = config.forwardTimeoutMs;
+export const WORKER_URL = config.workerUrl;
+export const WEBHOOK_SECRET = config.webhookSecret;
+export const FORWARD_UPDATES = config.forwardUpdates;
+export const BOT_USERNAME = config.botUsername;
+
+// v1 also imported these two by name.
+export const URL_DELIVERY_MAX_MB = config.urlDeliveryMaxMb;
+export const BUFFER_MAX_MB = config.bufferMaxMb;
+export const MAX_VIDEO_HEIGHT = config.maxVideoHeight;
+export const USER_COOLDOWN_S = config.userCooldownS;
+export const OWNER_ID = config.ownerId;
+export const NOTIFY_OWNER = config.notifyOwner;
+export const PROGRESS_INTERVAL_S = config.progressIntervalS;
+export const GIF_DOWNLOAD_FILE_ID = config.gifDownloadFileId;
+export const GIF_UPLOAD_FILE_ID = config.gifUploadFileId;
+export const TYPETUBE_API_KEY = config.typetubeKey;
+export const TYPETUBE_BASE = config.typetubeBase;
