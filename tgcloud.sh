@@ -26,6 +26,14 @@ if [ ! -x node_modules/.bin/tgcloud ]; then
     npm install --no-audit --no-fund
 fi
 
+# npm-level helpers that are not tgcloud commands
+case "${1:-}" in
+    doctor|test)
+        if [ ! -d node_modules/@tgcloud/cli ]; then npm install --no-audit --no-fund; fi
+        exec npm run "$1"
+        ;;
+esac
+
 if [ "${1:-}" = "deploy" ]; then
     shift
     node_modules/.bin/tgcloud push "$@"
