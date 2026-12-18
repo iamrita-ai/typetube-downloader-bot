@@ -6,9 +6,11 @@
   "description": "The whole TypeTube downloader bot, running only on Telegram Serverless (tgcloud): resolve, deliver, progress and owner diagnostics inside a V8 isolate.",
   "scripts": {
     "test": "node test/run-tests.mjs",
+    "doctor": "tgcloud --version && node test/run-tests.mjs",
     "login": "tgcloud login",
     "status": "tgcloud status",
     "push": "tgcloud push",
+    "deploy": "tgcloud push && tgcloud webhook sync && tgcloud webhook",
     "webhook": "tgcloud webhook",
     "webhook:sync": "tgcloud webhook sync",
     "tasks": "tgcloud tasks",

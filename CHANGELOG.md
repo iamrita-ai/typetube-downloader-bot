@@ -90,6 +90,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   to `push` + `webhook sync` + `webhook`, refusing to deploy if the config is
   still placeholder-only.
 
+### Added (npx-free scripts)
+
+- `npm run doctor` (CLI version + tests), `npm run deploy`
+  (`push` → `webhook sync` → `webhook`), plus the existing `push` / `status` /
+  `webhook:sync` / `webhook` / `login` / `smoke`. They always use the CLI in
+  `serverless-tgcloud/node_modules`, so `npx` can no longer resolve the
+  **unrelated** npm package called `tgcloud` (which has no `push`/`webhook`
+  commands). Documented, with the root-folder `ENOENT package.json` pitfall.
+
 ### Fixed (legacy exports in `config.js`)
 
 - `tgcloud/lib/config.js` now also exports the **v1 names**:

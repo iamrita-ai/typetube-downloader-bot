@@ -88,12 +88,17 @@ npm install
 npm test                                    # 39 checks, no network needed
 nano tgcloud/lib/config.js                  # ownerId + typetubeKey (the only required values)
 
-npx tgcloud login                           # paste YOUR token: app9158973087:DhF2…
+npm run doctor                              # prints the CLI version + runs the tests
+npm run login                               # paste YOUR token: app9158973087:DhF2…
 # or, non-interactively:  export TGCLOUD_TOKEN="app9158973087:DhF2…"   (real values)
-npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
-npx tgcloud push                            # deploy handlers, tasks and lib
-npx tgcloud webhook sync                    # let Telegram route updates here
-npx tgcloud webhook                         # expect: in sync
+npm run smoke                               # one handler, server-side, no deploy
+npm run push                                # deploy handlers, tasks and lib
+npm run webhook:sync                        # let Telegram route updates here
+npm run webhook                             # expect: in sync
+# or: npm run deploy   (push + sync + show the webhook)
+
+# `npx tgcloud …` also works **inside this folder**, but never from the repo root:
+# npm would resolve an unrelated npm package that is also called "tgcloud".
 ```
 
 Then open the bot in Telegram:

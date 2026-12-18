@@ -133,7 +133,8 @@ Save with `Ctrl+O`, `Enter`, `Ctrl+X`.
 Interactive (simplest — the CLI saves it in `.tgcloud/`):
 
 ```bash
-npx tgcloud login
+cd ~/typetube-downloader-bot/serverless-tgcloud   # ← must be this folder
+npm run login
 # paste YOUR token when it asks. Expect: "Linked to app<your-number>."
 ```
 
@@ -183,13 +184,23 @@ Expect `{ "resolved": true, "choices": 3, "platform": "YouTube" }`-ish output.
 If it says `resolved: false`, look at `code` (`NO_KEY` = placeholder key,
 `UNAUTHORIZED` = wrong key).
 
+> ⚠️ **Always run these from `serverless-tgcloud/`, and prefer `npm run …` over
+> `npx tgcloud …`.** At the repository root there is no Node project (that folder
+> is the Python worker), so `npx tgcloud` would download an **unrelated** npm
+> package that happens to be called `tgcloud` — it has no `push`/`status`/`webhook`
+> commands and prints `unknown command 'push'`. The `npm run` forms always use the
+> CLI installed in this folder.
+
 Now deploy:
 
 ```bash
-npx tgcloud status      # what changed (first run may warn "No local snapshot")
-npx tgcloud push        # handlers + tasks + lib, all of tgcloud/
-npx tgcloud webhook sync
-npx tgcloud webhook     # must say: in sync
+npm run status          # what changed (first run may warn "No local snapshot")
+npm run push            # handlers + tasks + lib, all of tgcloud/
+npm run webhook:sync
+npm run webhook         # must say: in sync
+
+# all three at once:
+npm run deploy
 ```
 
 `push` deploys **everything** under `tgcloud/`, including `tasks/`. A partial
@@ -268,6 +279,8 @@ locally are deleted in the cloud too** — that is the point, but it also means
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `Need to install the following packages: tgcloud@0.1.0-canary.0` then `unknown command 'push'` | you ran `npx tgcloud` **outside** `serverless-tgcloud/`; npm resolved an unrelated package with that name | `cd serverless-tgcloud` and use `npm run push`. Optional cleanup: `rm -rf ~/.npm/_npx` |
+| `ENOENT … /typetube-downloader-bot/package.json` | `npm install` at the repository root (Python project, no Node manifest) | `cd serverless-tgcloud && npm install` |
 | `TGCLOUD_TOKEN has invalid format` | placeholder pasted, or a stale/truncated value | `unset TGCLOUD_TOKEN` → `npx tgcloud login`, or export a real `app<number>:<secret>` |
 | `Linked to app<id> (from env)` in `status` | the variable is winning over your login | same fix: `unset TGCLOUD_TOKEN` |
 | `npm notice run typetube-serverless-frontdoor@1.0.0` | you are on the **old** code | `git pull && npm install && npm test` (v2 prints `typetube-serverless-bot@2.0.0`) |
