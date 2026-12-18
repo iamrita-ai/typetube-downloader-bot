@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-#  Deploy the Telegram Serverless front door FROM Termux (or any Linux shell).
+#  Deploy the whole bot to Telegram Serverless FROM Termux (or any Linux shell).
 #
 #      bash scripts/termux_serverless_deploy.sh            # guided deploy
 #      bash scripts/termux_serverless_deploy.sh --check    # checks only
@@ -51,18 +51,25 @@ fi
 
 # ------------------------------------------------------------------ 3. config
 step "Validating tgcloud/lib/config.js"
-if grep -q "your-service.onrender.com" "$CONFIG" || grep -q "change-me" "$CONFIG"; then
-    die "config.js still has placeholders. Edit WORKER_URL and WEBHOOK_SECRET first:
-       nano $CONFIG"
+if grep -q "tt_replace_with_your_key" "$CONFIG"; then
+    die "config.js still has the placeholder media key. Paste your TypeTube key first:
+       nano $CONFIG     # typetubeKey: \"tt_live_...\""
 fi
-WORKER_URL="$(grep -E '^export const WORKER_URL' "$CONFIG" | sed -E 's/.*"(.*)".*/\1/')"
-case "$WORKER_URL" in
-    https://*) ok "worker url: $WORKER_URL" ;;
-    *) die "WORKER_URL must start with https:// (got: $WORKER_URL)" ;;
-esac
-grep -q "BOT_USERNAME = \"your_bot_username\"" "$CONFIG" \
-    && warn "BOT_USERNAME is still the placeholder (deep-link buttons will be wrong)"
-ok "secret present (value not printed)"
+if ! grep -qE 'typetubeKey:\s*"tt' "$CONFIG"; then
+    die "typetubeKey not found in $CONFIG — see docs/DEPLOY_SERVERLESS_FROM_TERMUX.md §5"
+fi
+ok "media key present (value not printed)"
+
+if grep -qE 'ownerId:\s*0\b' "$CONFIG"; then
+    warn "ownerId is 0 — /diag and owner alerts stay off until you set it (send /id to the bot)"
+else
+    ok "owner id configured"
+fi
+
+ceiling="$(grep -E 'bufferMaxMb:' "$CONFIG" | sed -E 's/[^0-9]//g')"
+if [ -n "${ceiling:-}" ] && [ "$ceiling" -gt 28 ]; then
+    warn "bufferMaxMb=$ceiling is above 28 — expect out-of-memory failures on large files"
+fi
 
 # -------------------------------------------------------------- 4. credentials
 step "Checking CLI credentials"
@@ -119,13 +126,13 @@ cat <<'DONE'
 --------------------------------------------------------------------
 Done. Now verify in Telegram:
 
-  1. /start   -> answered by Serverless (instant)
-  2. send a media link -> the Python worker answers with the ETA card
-  3. owner: /engines and /stats -> prove forwarding works
+  1. /start      -> welcome
+  2. /id         -> paste your id into config.js as ownerId, then push again
+  3. /diag       -> owner only: key present? API reachable? size probe?
+  4. /limits     -> 19 MB by URL | 28 MB streamed | above that refused
+  5. send a link -> tap a format -> watch MB/s + ETA
 
-Worker side must map to this front door:
-  SET_WEBHOOK=false
-  WEBHOOK_SECRET=<same value as config.js>
+Nothing else to deploy: no worker, no webhook of your own, no second service.
 
 Guide: docs/DEPLOY_SERVERLESS_FROM_TERMUX.md
 --------------------------------------------------------------------

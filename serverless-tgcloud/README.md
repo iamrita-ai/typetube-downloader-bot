@@ -1,56 +1,169 @@
-# Telegram Serverless front door (optional)
+# ☁️ The bot, running only on Telegram Serverless
 
-A tiny **JavaScript** project for Telegram's [`tgcloud`](https://core.telegram.org/bots/serverless)
-runtime. It runs on Telegram's own infrastructure and forwards work to the Python
-downloader in this repository.
+This folder is a **complete bot** for Telegram's own serverless runtime
+(`tgcloud`). No VPS, no Render worker, no second service, no webhook of your own.
 
-**Why it exists:** Telegram Serverless is JS-only, has no filesystem and cannot
-upload files, so the Python engine cannot live there. This module is the *face*;
-the worker in `app/` stays the *hands*.
+```
+link ──▶ handlers/message.js ──▶ TypeTube REST ──▶ format buttons
+                                                      │ tap
+                                                      ▼
+                              tasks/deliver.js ──▶ progress card ──▶ the video/audio
+```
 
-Full walkthroughs:
+Everything below runs inside Telegram's V8 isolate: JavaScript modules, the
+built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 
-* 📱 **From your phone with Termux** (deploy target = Telegram Serverless) →
-  [../docs/DEPLOY_SERVERLESS_FROM_TERMUX.md](../docs/DEPLOY_SERVERLESS_FROM_TERMUX.md)
-* 🖥️ Concepts, patterns and quotas →
-  [../docs/DEPLOY_TELEGRAM_SERVERLESS.md](../docs/DEPLOY_TELEGRAM_SERVERLESS.md)
+---
+
+## What works, exactly
+
+| Capability | On Serverless alone | Notes |
+|---|---|---|
+| Video/audio from 18+ platforms | ✅ | TypeTube REST (`api.typetube.xyz`) — same API as the Python/Node packages |
+| Files up to **19 MB** | ✅ instant | Delivered by URL: Telegram downloads it, we move zero bytes |
+| Files **19–28 MB** | ✅ slower | Streamed through the isolate and uploaded as bytes |
+| Files above **28 MB** | ❌ | Hard ceiling of this runtime — see below |
+| Live progress: MB done/total, %, speed, ETA | ✅ | Real byte counters while streaming |
+| ETA GIF during download and upload | ✅ optional | Uses a `file_id` you upload once (`/gifid`) |
+| Instant owner alerts, `/diag` | ✅ | Owner-only, nothing leaks to users |
+| yt-dlp fallback, ffmpeg remux, 50 MB / 2 GB uploads | ❌ | Needs a real machine — see [`docs/WHY_SERVERLESS_ONLY.md`](../docs/WHY_SERVERLESS_ONLY.md) |
+
+### Why 28 MB and not 2 GB
+
+Three independent walls, none of them ours to move:
+
+| Wall | Number | Consequence |
+|---|---|---|
+| `sendVideo`/`sendAudio` **by URL** (Telegram fetches it) | 20 MB | the fast route stops at ~19 MB with a 1 MB safety margin |
+| Outbound HTTP response inside the isolate | ~30 MB | the second route cannot stream more than that |
+| JS heap of the isolate (measured by the community) | ~128 MiB | buffering a file costs ~2× its size |
+
+A 2 GB video also needs ffmpeg (to mux DASH streams) and a local Bot API server
+— i.e. a VPS. That is physics, not configuration. If you need it, run the Python
+worker in [`../app`](../app) and point the bot's webhook at it
+([`docs/DEPLOY_RENDER.md`](../docs/DEPLOY_RENDER.md)); that is a *different*
+deployment, not an extra piece of this one.
+
+---
+
+## Structure
 
 ```
 serverless-tgcloud/
-├── package.json
-├── AGENTS.md                 (context for AI coding agents)
-└── tgcloud/
-    ├── handlers/
-    │   ├── message.js        /start, /help, /id, deep-link buttons
-    │   └── callback_query.js inline button taps
-    └── lib/
-        ├── config.js         ← EDIT THIS: worker URL + secret
-        └── forward.js        raw-Update forwarding to the worker
+├── package.json                 npm test / login / push / webhook / smoke
+├── tgcloud/
+│   ├── handlers/
+│   │   ├── message.js           /start /help /id /limits /diag /gifid + link resolve
+│   │   └── callback_query.js    format button → queue the task, answer instantly
+│   ├── tasks/
+│   │   └── deliver.js           probe size → pick route → deliver → clean up
+│   └── lib/
+│       ├── config.js            ← the only file you edit
+│       ├── typetube.js          REST client (resolve + size probe + self-check)
+│       ├── media.js             streams → buttons, filenames, extensions
+│       ├── delivery.js          routing decision (URL / stream / refuse)
+│       ├── progress.js          the progress card, flood-safe edit cadence
+│       ├── send.js              sendVideo/sendAudio by URL or by bytes
+│       ├── state.js             KV-backed selections + per-user throttle
+│       ├── bytes.js             Uint8Array plumbing (no Buffer on the platform)
+│       ├── format.js            MB, %, ETA, speed, HTML escaping
+│       └── owner.js             owner-only alerts
+└── test/                        stub-SDK tests: npm test → 39 checks
 ```
 
-## Quick start
+Only `.js` files under `tgcloud/` are deployed. `test/` and `README.md` are
+local-only, and `node_modules/` is git-ignored.
+
+---
+
+## Deploy
+
+From a PC, or from the phone with Termux — see
+[`../docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`](../docs/DEPLOY_SERVERLESS_FROM_TERMUX.md).
 
 ```bash
 cd serverless-tgcloud
-npm install                       # local @tgcloud/cli (Node 18+)
-npx tgcloud login                 # CLI Access token from @BotFather -> Serverless
-nano tgcloud/lib/config.js        # WORKER_URL, WEBHOOK_SECRET, BOT_USERNAME
+npm install
+npm test                                    # 39 checks, no network needed
+nano tgcloud/lib/config.js                  # ownerId + typetubeKey (the only required values)
+
+export TGCLOUD_TOKEN="app<id>:<secret>"     # @BotFather → your bot → Serverless → CLI Access
+npx tgcloud login
 npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
-npx tgcloud push                  # deploy the modules
-npx tgcloud webhook sync          # route Telegram updates here
-npx tgcloud webhook               # expect: in sync
+npx tgcloud push                            # deploy handlers, tasks and lib
+npx tgcloud webhook sync                    # let Telegram route updates here
+npx tgcloud webhook                         # expect: in sync
 ```
 
-Or run the guided script from the repository root (checks Node, deps, config placeholders,
-credentials, dry-run, push, webhook):
+Then open the bot in Telegram:
+
+```
+/start     welcome
+/help      commands
+/id        your Telegram id  → paste into ownerId
+/limits    what this hosting mode can deliver
+/diag      owner only: key present? API reachable? size probe?
+```
+
+### config.js in full
+
+```js
+export const config = {
+  ownerId: 0,                              // required for /diag, /gifid, alerts
+  typetubeKey: "tt_…",                     // required — from @TypeTubeBot
+  typetubeBase: "https://api.typetube.xyz",
+  botUsername: "your_bot_username",
+  urlDeliveryMaxMb: 19,                    // keep ≤ 19 (Telegram's own cap is 20)
+  bufferMaxMb: 28,                         // keep ≤ 28 (fetch cap ~30, heap ~128 MiB)
+  progressIntervalS: 3,                    // flood-safe edit cadence
+  maxVideoHeight: 720,
+  userCooldownS: 5,
+  notifyOwner: true,
+  gifDownloadFileId: "",                    // optional, see below
+  gifUploadFileId: "",
+};
+```
+
+### Optional: the ETA GIFs
+
+Serverless cannot store files, but a GIF that already lives on Telegram is just
+a `file_id` — zero bytes for the isolate:
+
+1. Send `assets/eta_download.gif` to your bot.
+2. Send it again **with the caption** `/gifid`.
+3. Paste the id into `gifDownloadFileId` (and `gifUploadFileId` for the upload one).
+4. `npx tgcloud push`.
+
+The GIF appears while the file moves and is deleted when the media arrives.
+
+---
+
+## Testing
 
 ```bash
-bash scripts/termux_serverless_deploy.sh
+npm test
 ```
 
-On the Python worker set:
+`test/run-tests.mjs` installs a stub `sdk` into `node_modules/sdk` (never
+committed, never deployed) and runs `node --test test/`:
 
-```
-SET_WEBHOOK=false
-WEBHOOK_SECRET=<same value as config.js>
-```
+* **unit** — formatting, byte concatenation, stream choosing, routing thresholds,
+  progress rendering, throttling;
+* **flow** — resolve → button → queued task → delivered media, using a fake Bot
+  API that records calls: small files go out by URL, 19–28 MB files are uploaded
+  as bytes, > 28 MB is refused with real numbers, a 429 re-queues itself with
+  `retry_after`, failures notify the owner and never leak internals.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `/diag` says `key: missing` | placeholder in `config.js` | paste the real TypeTube key |
+| `TASK_NOT_FOUND` in the logs | `tasks/` was never pushed | `npx tgcloud push` (full push, no file args) |
+| Buttons answer "This offer expired" | KV entry past its 1 h TTL | resend the link |
+| "not configured on this bot yet" | no API key | `config.js` → `typetubeKey` |
+| Files > 19 MB feel slow | they are streamed through the isolate | that is the `bufferMaxMb` route |
+| `file is too big` from Telegram | the source is bigger than its URL cap | lower quality or use audio |
+| Nothing happens at all | webhook not synced | `npx tgcloud webhook sync`, then `npx tgcloud webhook` |

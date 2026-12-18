@@ -80,6 +80,26 @@ jobs:
           echo "$out"
           echo "$out" | grep -q '"type":"probe"' || { echo "bridge produced no verdict"; exit 1; }
 
+  serverless:
+    name: Telegram Serverless modules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Unit + end-to-end flow tests (stub SDK, no network)
+        run: npm test
+        working-directory: serverless-tgcloud
+      - name: Modules parse as ES modules
+        run: |
+          for f in $(find tgcloud -name '*.js'); do node --check "$f"; done
+        working-directory: serverless-tgcloud
+      - name: config.js still ships placeholders (never a real key)
+        run: |
+          grep -q 'tt_replace_with_your_key' tgcloud/lib/config.js
+        working-directory: serverless-tgcloud
+
   config:
     name: config files are valid
     runs-on: ubuntu-latest

@@ -66,7 +66,8 @@ Open your bot in Telegram, press **Start**, paste a link, pick a format. That's 
 ## Deployment guides
 
 Every guide is step-by-step, from a blank machine to a live bot. **No PC? Start with the
-Termux → Serverless guide** — it deploys straight from an Android phone.
+Termux → Serverless guide** — it deploys straight from an Android phone, and it is the only
+service you need.
 
 > 🧭 Confused about which Termux guide you need? *"Deploy **to** Telegram Serverless **with**
 > Termux"* → `DEPLOY_SERVERLESS_FROM_TERMUX.md` (Termux is just the CLI). *"Run the bot **on**
@@ -75,20 +76,27 @@ Termux → Serverless guide** — it deploys straight from an Android phone.
 
 | Target | Use it when | Guide |
 |---|---|---|
-| 🟢 **Render** (recommended, free tier works) | You want a public HTTPS bot with zero server maintenance | **[docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md)** |
-| 📱➜☁️ **Telegram Serverless, deployed from Termux** | **Phone only**, and you want Telegram to host the bot's backend | **[docs/DEPLOY_SERVERLESS_FROM_TERMUX.md](docs/DEPLOY_SERVERLESS_FROM_TERMUX.md)** |
-| 📱 **Termux (Android)** | You want the bot to *live* on your phone (long polling, no PC) | **[docs/DEPLOY_TERMUX.md](docs/DEPLOY_TERMUX.md)** |
+| ☁️ **Telegram Serverless only** (default, free) | You want one runtime, no VPS, files up to 28 MB | **[docs/DEPLOY_SERVERLESS_FROM_TERMUX.md](docs/DEPLOY_SERVERLESS_FROM_TERMUX.md)** |
+| 🟢 **Render Web Service** | You need files up to 50 MB, ffmpeg remux or the yt-dlp fallback | **[docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md)** |
+| 📱 **Termux (Android)** | You want the Python worker to *live* on your phone (long polling, no PC) | **[docs/DEPLOY_TERMUX.md](docs/DEPLOY_TERMUX.md)** |
 | 🖥️ **VPS + systemd** | You want full control and true 2 GB uploads | **[docs/DEPLOY_VPS.md](docs/DEPLOY_VPS.md)** |
-| ☁️ **Telegram Serverless (`tgcloud`)** | You want the concepts, patterns and quotas | **[docs/DEPLOY_TELEGRAM_SERVERLESS.md](docs/DEPLOY_TELEGRAM_SERVERLESS.md)** |
+| ☁️ **Serverless: concepts and quotas** | You want to know exactly what the runtime allows | **[docs/DEPLOY_TELEGRAM_SERVERLESS.md](docs/DEPLOY_TELEGRAM_SERVERLESS.md)** |
+| 🤔 **Why not both services?** | You were told to deploy a worker *and* a front door | **[docs/WHY_SERVERLESS_ONLY.md](docs/WHY_SERVERLESS_ONLY.md)** |
 
-> ⚠️ **Honest note about Telegram Serverless.** Telegram's new
-> [Serverless platform](https://core.telegram.org/bots/serverless) runs **JavaScript only**, has
-> **no filesystem**, **no npm packages** and **cannot upload files** from a handler. A Python
-> downloader that writes multi-hundred-MB files cannot run there — anyone who claims otherwise is
-> guessing. This repo instead ships a **documented hybrid**: a tiny `tgcloud` module (in
-> [`serverless-tgcloud/`](serverless-tgcloud)) that runs on Telegram's infrastructure and forwards
-> download requests to the Python worker on Render. Read
-> [the guide](docs/DEPLOY_TELEGRAM_SERVERLESS.md) for the exact steps and the trade-offs.
+> ☁️ **Telegram Serverless runs the whole bot — alone.**
+> The early Serverless releases could only pass `file_id`s around, so this repo used to ship a
+> "front door + Python worker" hybrid. The current `tgcloud` SDK can stream bytes, upload through
+> the Bot API, keep state in KV and run background tasks, so [`serverless-tgcloud/`](serverless-tgcloud)
+> is now a **complete bot**: resolve, deliver, progress card, owner diagnostics — one runtime, one
+> push, no VPS. The one hard limit is file size: **≤ 19 MB** goes out by URL, **19–28 MB** is
+> streamed through the isolate, and **above 28 MB** needs a real machine (Render Web Service / VPS).
+> Numbers and reasons: [docs/WHY_SERVERLESS_ONLY.md](docs/WHY_SERVERLESS_ONLY.md).
+
+| Runtime | Max file | ffmpeg / yt-dlp | Extra service needed |
+|---|---|---|---|
+| ☁️ Telegram Serverless (default) | 28 MB | ❌ | none |
+| 🟢 Render Web Service | 50 MB | ✅ | none |
+| 🖥️ VPS + local Bot API server | 2000 MB | ✅ | none |
 
 ---
 
@@ -249,7 +257,7 @@ assets/                  eta_download.gif, eta_upload.gif
 bridge/typetube_node/    Node bridge (index.mjs) for the no-cli JavaScript SDK
 docs/                    guide index + Render/Termux/Serverless/VPS + reference
 scripts/                 generate_assets.py
-serverless-tgcloud/      optional Telegram Serverless front-door (JS)
+serverless-tgcloud/      the whole bot, Telegram Serverless only (JS)
 scripts/termux_serverless_deploy.sh   guided phone deploy (checks → push → webhook)
 tests/                   86 unit tests
 ```

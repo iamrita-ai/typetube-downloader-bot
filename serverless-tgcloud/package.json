@@ -1,17 +1,22 @@
 {
-  "name": "typetube-serverless-frontdoor",
-  "version": "1.0.0",
+  "name": "typetube-serverless-bot",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Telegram Serverless (tgcloud) front door that forwards updates to the Python TypeTube downloader worker.",
+  "description": "The whole TypeTube downloader bot, running only on Telegram Serverless (tgcloud): resolve, deliver, progress and owner diagnostics inside a V8 isolate.",
   "scripts": {
-    "push": "tgcloud push",
+    "test": "node test/run-tests.mjs",
+    "login": "tgcloud login",
     "status": "tgcloud status",
+    "push": "tgcloud push",
     "webhook": "tgcloud webhook",
-    "smoke": "tgcloud run handlers/message '{\"chat\":{\"id\":1},\"from\":{\"id\":1},\"text\":\"/start\"}'"
+    "webhook:sync": "tgcloud webhook sync",
+    "tasks": "tgcloud tasks",
+    "smoke": "tgcloud run handlers/message '{\"chat\":{\"id\":1},\"from\":{\"id\":1},\"text\":\"/start\"}'",
+    "smoke:resolve": "tgcloud run handlers/message '{\"chat\":{\"id\":1},\"from\":{\"id\":1},\"text\":\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\"}'"
   },
   "devDependencies": {
-    "@tgcloud/cli": "latest"
+    "@tgcloud/cli": "^0.3.0"
   },
   "engines": {
     "node": ">=18"

@@ -33,17 +33,13 @@ git push -u origin main
 
 ## 2 · Create the service
 
-### Option A — Blueprint (fastest, uses `render.yaml`)
+Two ways to create the **same** service. Option A works on every account, so it
+is listed first; Option B only if your dashboard shows **Blueprints**.
 
-1. Open <https://dashboard.render.com/blueprints>.
-2. **New Blueprint Instance** → connect GitHub → pick the repo.
-3. Render reads `render.yaml` and shows a service named
-   `typetube-downloader-bot`.
-4. It asks for each secret marked `sync: false`. Paste `BOT_TOKEN`, `OWNER_ID`,
-   `PUBLIC_BASE_URL` (see step 4) and `TYPETUBE_API_KEY`.
-5. **Apply**. The first build takes ~3–5 minutes (installs ffmpeg + Python deps).
+> This repo does **not** need a background worker or a worker service type — a
+> plain **Web Service** that runs the Dockerfile is enough.
 
-### Option B — Manual web service
+### Option A — Manual web service (works everywhere, recommended)
 
 1. Dashboard → **New +** → **Web Service** → pick the repo.
 2. Settings:
@@ -74,6 +70,20 @@ MAX_UPLOAD_MB        = 2000
 WORK_DIR             = /tmp/typetube-work
 LOG_LEVEL            = INFO
 ```
+
+### Option B — Blueprint (only if your account has it)
+
+> Render Blueprints are not available on every account, and a Blueprint cannot
+> create a *background worker* plan on the free tier. If the dashboard has no
+> **Blueprints** entry, use Option A above — it is the same service, created by hand.
+
+1. Open <https://dashboard.render.com/blueprints>.
+2. **New Blueprint Instance** → connect GitHub → pick the repo.
+3. Render reads `render.yaml` and shows a service named
+   `typetube-downloader-bot`.
+4. It asks for each secret marked `sync: false`. Paste `BOT_TOKEN`, `OWNER_ID`,
+   `PUBLIC_BASE_URL` (see step 4) and `TYPETUBE_API_KEY`.
+5. **Apply**. The first build takes ~3–5 minutes (installs ffmpeg + Python deps).
 
 ---
 

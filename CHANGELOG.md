@@ -4,9 +4,43 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — docs
+## [Unreleased] — Telegram Serverless only (v2)
 
 ### Added
+
+- **`serverless-tgcloud/` is now the whole bot**, not a front door: it resolves
+  links with TypeTube REST, delivers video/audio (by URL ≤ 19 MB, streamed
+  through the isolate ≤ 28 MB), renders a real progress card (MB done/total, %,
+  MB/s, ETA), cleans it up, and reports failures to the owner instantly.
+- `tgcloud/tasks/deliver.js` — delivery runs as a background task, so a button
+  tap never waits on the network; re-queues itself once on a Bot API 429 using
+  `retry_after`.
+- KV-backed selections (`lib/state.js`) with a 1 h TTL and an atomic per-user
+  throttle, plus optional ETA GIFs by `file_id` (`/gifid`).
+- `npm test` in `serverless-tgcloud/` — 39 checks (unit + end-to-end flow) against
+  a stub `sdk`, no network needed.
+- `docs/WHY_SERVERLESS_ONLY.md` — the measured limits behind the 19 MB / 28 MB
+  ceilings, the three deployment shapes, and what changed after the earlier
+  "deploy both services" advice.
+
+### Changed
+
+- Documentation no longer requires a Python worker for a Serverless deploy:
+  `docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`, `docs/DEPLOY_TELEGRAM_SERVERLESS.md`,
+  `docs/README.md` and the root `README.md` were rewritten around
+  **Serverless-only**, with the worker framed as the path for > 28 MB.
+- `docs/DEPLOY_RENDER.md` leads with manual **New → Web Service** creation;
+  Blueprints (and any background-worker service type) are now optional notes.
+- README carries an explicit runtime ↔ max-file ↔ ffmpeg table instead of the
+  old "Serverless cannot do this" claim.
+
+### Removed
+
+- `serverless-tgcloud/tgcloud/lib/forward.js` and the `WORKER_URL` /
+  `WEBHOOK_SECRET` requirement — the Serverless project no longer forwards
+  updates anywhere.
+
+### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
   **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),
   including publishing the Python worker from the phone's browser, `tgcloud login/push/
@@ -17,7 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - **`docs/README.md`** — a documentation index with a decision tree so "Termux" is never
   ambiguous again.
 
-### Changed
+### Changed (earlier docs pass)
 - `docs/DEPLOY_TERMUX.md` is now explicitly *"run the Python worker on the phone"* with a
   banner pointing to the Serverless-from-Termux guide (and the one-consumer-per-token warning).
 - `docs/DEPLOY_TELEGRAM_SERVERLESS.md` uses the real CLI flow (`npm install`, `tgcloud login`,
