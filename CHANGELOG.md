@@ -80,6 +80,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   inside the broken clone:
   `curl -fsSL .../scripts/install_serverless_fresh.sh | bash`
 
+### Added (`scripts/replace_with_v2.sh`)
+
+- Replaces a stale v1 project **in place**: same path, so existing commands keep
+  working. Keeps `.tgcloud/` (CLI login) and carries over a filled-in
+  `typetubeKey` / `ownerId`, backs the old tree up next to it, verifies the
+  archive is really v2 before touching anything, runs the 40 checks.
+- `--push` mode skips the install when the folder is already v2 and goes straight
+  to `push` + `webhook sync` + `webhook`, refusing to deploy if the config is
+  still placeholder-only.
+
 ### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
   **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),
