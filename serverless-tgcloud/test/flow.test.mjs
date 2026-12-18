@@ -288,9 +288,13 @@ test("static commands never call the network", async () => {
     await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text }, {});
   }
   assert.equal(stub.world.http.length, 0, "commands must not hit the API");
-  assert.equal(calls("sendMessage").length, 4);
-  assert.ok(calls("sendMessage")[0].params.reply_markup.inline_keyboard.length >= 2, "/start shows a menu");
-  assert.match(calls("sendMessage")[2].params.text, /28 MB/, "/limits states the ceiling");
+  // /start answers with the banner picture (public URL), so it is not a sendMessage
+  const startPhoto = calls("sendPhoto").at(-1);
+  assert.ok(startPhoto, "/start uses the configured picture");
+  assert.match(startPhoto.params.photo, /^https:\/\//);
+  assert.ok(startPhoto.params.reply_markup.inline_keyboard.length >= 2, "/start shows a menu");
+  assert.equal(calls("sendMessage").length, 3, "/help, /limits, /id");
+  assert.match(calls("sendMessage")[1].params.text, /28 MB/, "/limits states the ceiling");
 });
 
 test("buildCaption() escapes the title and adds duration + platform", () => {
@@ -385,4 +389,101 @@ test("cancel removes the offer message", async () => {
     {},
   );
   assert.equal(lastCall("deleteMessage").message_id, 5);
+});
+
+test("googlevideo links are never handed to Telegram — they are streamed", async () => {
+  setup();
+  // a real googlevideo-style host: IP-bound, signed, short-lived
+  const gv = "https://rr4---sn-u15hn5-5h.googlevideo.com/videoplayback?expire=1797604655&ei=abc";
+  stub.world.config.resolveBody = {
+    ok: true,
+    data: {
+      platform: "YouTube",
+      title: "gv",
+      duration: 200,
+      videoStreams: [{ itag: 18, mimeType: "video/mp4", url: gv, hasAudio: true, height: 360 }],
+      audioStreams: [],
+    },
+  };
+  stub.world.config.cdn[gv] = { size: 6 * MB };
+
+  await tapAndDeliver(0);
+
+  const attempts = calls("sendVideo");
+  assert.equal(attempts.length, 1, "exactly one delivery attempt");
+  assert.equal(typeof attempts[0].params.video, "object", "uploaded as bytes, not as a URL");
+  assert.equal(stub.world.files.length, 1);
+});
+
+test("when Telegram cannot fetch a URL, the file is streamed instead", async () => {
+  setup({ size: 5 * MB }); // cdn.test is a plain host -> URL route is tried first
+  stub.world.config.botApiError = {
+    method: "sendVideo",
+    code: 400,
+    description: "Bad Request: failed to get HTTP URL content",
+    parameters: {},
+    remaining: 1,
+  };
+  await tapAndDeliver(0);
+
+  assert.equal(stub.world.files.length, 1, "falls back to uploading the bytes");
+  assert.equal(lastCall("sendVideo").video.constructor.name, "InputFile");
+});
+
+test("/start remembers the user for broadcasts", async () => {
+  setup();
+  const { loadAudience } = await import("../tgcloud/lib/audience.js");
+  await messageHandler({ chat: { id: 42 }, from: { id: 555 }, text: "/start" }, {});
+  await messageHandler({ chat: { id: 42 }, from: { id: 555 }, text: "/start" }, {});
+  const users = await loadAudience();
+  assert.deepEqual(users, [555], "registered once, not twice");
+});
+
+test("/broadcast queues a task and /audience reports the count", async () => {
+  setup();
+  const { rememberUser } = await import("../tgcloud/lib/audience.js");
+  await rememberUser(7);
+  await rememberUser(8);
+
+  await messageHandler({ chat: { id: 7 }, from: { id: 7 }, text: "/broadcast hello everyone" }, {});
+  const queued = stub.world.tasks.at(-1);
+  assert.equal(queued.name, "broadcast");
+  assert.equal(queued.input.text, "hello everyone");
+
+  await messageHandler({ chat: { id: 7 }, from: { id: 7 }, text: "/audience" }, {});
+  assert.match(lastCall("sendMessage").text, /2 user/);
+});
+
+test("a broadcast page delivers, drops blocked users and re-queues on 429", async () => {
+  setup();
+  const { rememberUser, loadAudience } = await import("../tgcloud/lib/audience.js");
+  const { config } = await import("../tgcloud/lib/config.js");
+  config.ownerId = 7;
+  for (const id of [11, 12, 13]) await rememberUser(id);
+
+  // 12 blocked the bot
+  stub.world.config.botApiError = (method, params) =>
+    method === "sendMessage" && params.chat_id === 12
+      ? { method, code: 403, description: "Forbidden: bot was blocked by the user", parameters: {} }
+      : null;
+
+  const broadcast = (await import("../tgcloud/tasks/broadcast.js")).default;
+  await broadcast({ text: "hi", cursor: 0, sent: 0, failed: 0 });
+
+  const delivered = stub.world.calls.filter((c) => c.method === "sendMessage" && c.params.text === "hi");
+  assert.equal(delivered.length, 3, "every id in the page was attempted");
+  const users = await loadAudience();
+  assert.ok(!users.includes(12), "the blocked user was removed");
+  assert.deepEqual(users.sort(), [11, 13]);
+});
+
+test("/syncmenu publishes public and owner command lists", async () => {
+  setup();
+  await messageHandler({ chat: { id: 7 }, from: { id: 7 }, text: "/syncmenu" }, {});
+  const published = calls("setMyCommands");
+  assert.equal(published.length, 2, "public list + owner scope");
+  assert.ok(published[0].params.commands.length >= 4);
+  assert.equal(published[1].params.scope.chat_id, 7);
+  assert.ok(published[1].params.commands.some((c) => c.command === "broadcast"));
+  assert.match(lastCall("sendMessage").text, /Menu published/);
 });

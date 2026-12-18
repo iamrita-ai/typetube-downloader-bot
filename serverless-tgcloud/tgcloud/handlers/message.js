@@ -3,7 +3,7 @@
 //   /diag /fileid                     -> owner only
 //   any supported link                -> TypeTube resolve -> format buttons
 
-import { api } from "sdk";
+import { api, tasks } from "sdk";
 import { config } from "../lib/config.js";
 import {
   PANELS,
@@ -18,6 +18,8 @@ import {
   welcomeText,
 } from "../lib/cards.js";
 import { alertOwner, isOwner } from "../lib/owner.js";
+import { loadAudience, rememberUser } from "../lib/audience.js";
+import { syncMenu } from "../lib/menu.js";
 import { buildChoices, normalise } from "../lib/media.js";
 import { escapeHtml, shorten } from "../lib/format.js";
 import { allowRequest, newId, saveSelection } from "../lib/state.js";
@@ -32,8 +34,60 @@ export default async function handler(message, ctx) {
   if (!chatId) return { skipped: "no chat" };
 
   if (text === "/start" || text.startsWith("/start ")) {
+    await rememberUser(userId).catch(() => {});
     await sendWelcome(chatId, userId);
     return { handled: "start" };
+  }
+
+  if (text === "/syncmenu" || text.startsWith("/syncmenu@")) {
+    if (!isOwner(userId)) return { skipped: "owner only" };
+    const report = await syncMenu();
+    await api.sendMessage({
+      chat_id: chatId,
+      text: [
+        "✅ <b>Menu published</b>",
+        `public commands: ${report.public}`,
+        `owner commands: ${report.owner}`,
+        `menu button: ${report.menuButton ? "set" : "unchanged"}`,
+      ].join("\n"),
+      parse_mode: "HTML",
+    });
+    return { handled: "syncmenu" };
+  }
+
+  if (text === "/audience") {
+    if (!isOwner(userId)) return { skipped: "owner only" };
+    const users = await loadAudience();
+    await api.sendMessage({
+      chat_id: chatId,
+      text: `👥 <b>Audience</b>\n${users.length} user(s) have started the bot.`,
+      parse_mode: "HTML",
+    });
+    return { handled: "audience" };
+  }
+
+  if (text.startsWith("/broadcast")) {
+    if (!isOwner(userId)) return { skipped: "owner only" };
+    const body = text.replace(/^\/broadcast(@\w+)?\s*/, "").trim();
+    if (!body) {
+      await api.sendMessage({
+        chat_id: chatId,
+        text: "Usage: <code>/broadcast your message</code>\nHTML is allowed (<b>bold</b>, <i>italic</i>, links).",
+        parse_mode: "HTML",
+      });
+      return { handled: "broadcast-help" };
+    }
+    const users = await loadAudience();
+    if (users.length === 0) {
+      await api.sendMessage({ chat_id: chatId, text: "👥 Nobody has started the bot yet." });
+      return { handled: "broadcast-empty" };
+    }
+    await tasks.enqueue("broadcast", { text: body, cursor: 0, sent: 0, failed: 0 });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: `📣 Broadcast queued for ${users.length} user(s). I will report when it finishes.`,
+    });
+    return { handled: "broadcast" };
   }
 
   if (text === "/help" || text === "/about") {
@@ -178,7 +232,7 @@ export default async function handler(message, ctx) {
  */
 async function sendWelcome(chatId, userId) {
   const keyboard = mainKeyboard(isOwner(userId));
-  const photo = String(config.startImageFileId ?? "").trim();
+  const photo = String(config.startImageFileId ?? "").trim() || String(config.startImageUrl ?? "").trim();
   if (photo) {
     try {
       await api.sendPhoto({

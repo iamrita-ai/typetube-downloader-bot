@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { asBytes, concat, totalLength } from "../tgcloud/lib/bytes.js";
-import { decide, estimateSeconds, tooBigMessage } from "../tgcloud/lib/delivery.js";
+import { decide, estimateSeconds, needsDirectFetch, tooBigMessage } from "../tgcloud/lib/delivery.js";
 import {
   bar,
   bytes,
@@ -158,6 +158,25 @@ test("decide() routes by size and falls back sensibly", () => {
   assert.equal(decide({ bytes: null, urlMaxMb: 19, bufferMaxMb: 28 }).mode, "url");
   assert.equal(decide({ bytes: null, urlMaxMb: 19, bufferMaxMb: 28, urlFailed: true }).mode, "buffer");
   assert.equal(decide({ bytes: 5 * MB, urlMaxMb: 19, bufferMaxMb: 28, urlFailed: true }).mode, "buffer");
+});
+
+test("needsDirectFetch() flags hosts Telegram cannot fetch", () => {
+  assert.equal(needsDirectFetch("https://rr4---sn-u15hn5-5h.googlevideo.com/videoplayback?x=1"), true);
+  assert.equal(needsDirectFetch("https://i.ytimg.com/vi/abc/hq.jpg"), true);
+  assert.equal(needsDirectFetch("https://lh3.googleusercontent.com/x"), true);
+  assert.equal(needsDirectFetch("https://cdn.test/v.mp4"), false);
+  assert.equal(needsDirectFetch("not a url"), false);
+});
+
+test("decide() streams IP-bound hosts and refuses what it cannot move", () => {
+  const small = decide({ bytes: 6 * MB, urlMaxMb: 19, bufferMaxMb: 28, forceBuffer: true });
+  assert.equal(small.mode, "buffer", "googlevideo must never use the URL route");
+
+  const unknown = decide({ bytes: null, urlMaxMb: 19, bufferMaxMb: 28, forceBuffer: true });
+  assert.equal(unknown.mode, "buffer");
+
+  const huge = decide({ bytes: 60 * MB, urlMaxMb: 19, bufferMaxMb: 28, forceBuffer: true });
+  assert.equal(huge.mode, "too_big");
 });
 
 test("decide() clamps a wishful bufferMaxMb to what the runtime can move", () => {

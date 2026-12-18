@@ -90,6 +90,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   to `push` + `webhook sync` + `webhook`, refusing to deploy if the config is
   still placeholder-only.
 
+### Fixed (YouTube links could never be delivered by URL)
+
+- **`Bad Request: failed to get HTTP URL content`** — `googlevideo.com` URLs are
+  signed and IP-bound, so Telegram's fetchers get a 403. `lib/delivery.js` gained
+  `needsDirectFetch()` (googlevideo, ytimg, ggpht, googleusercontent, akamaized)
+  and `decide()` takes `forceBuffer`, so those links are streamed and uploaded
+  instead of handed over. A URL-delivery failure now also falls back to streaming
+  (`DeliveryError.urlFetchFailed`) instead of ending the job.
+- `resolve()` retries once on a `NETWORK` failure — a dropped connection in the
+  isolate no longer kills the request.
+
+### Added (menu, broadcast, artwork out of the box)
+
+- `lib/menu.js` + `/syncmenu`: publishes the public command list and an
+  owner-only list in the owner's chat, and sets the menu button.
+- `lib/audience.js` + `tasks/broadcast.js` + `/broadcast`, `/audience`: paged
+  broadcasts that drop blocked users, honour `retry_after`, and report totals.
+- `config.startImageUrl` / `gifDownloadUrl` / `gifUploadUrl` default to this
+  repo's assets on `raw.githubusercontent.com`, so the `/start` banner and the
+  ETA GIFs work with no setup; a `file_id` still wins when provided.
+- The limits panel now uses a monospace table and blockquotes.
+
 ### Fixed (downloads were broken on the real platform)
 
 - **`AbortSignal is not defined`** — every resolve failed with `code: NETWORK`

@@ -179,8 +179,15 @@ export function translate(error) {
     if (error.code === 400 && (description.includes("too big") || description.includes("too large"))) {
       return new DeliveryError("too_big", `bot api: ${error.description}`);
     }
-    if (error.code === 400 && description.includes("wrong file identifier")) {
-      return new DeliveryError("failed", `bot api: ${error.description}`);
+    if (
+      error.code === 400 &&
+      (description.includes("failed to get http url content") ||
+        description.includes("wrong file identifier"))
+    ) {
+      const unreachable = new DeliveryError("failed", `bot api: ${error.description}`);
+      // Telegram could not fetch the link itself -> the caller should stream it.
+      unreachable.urlFetchFailed = true;
+      return unreachable;
     }
     if (error.code === 413) {
       return new DeliveryError("too_big", `bot api: ${error.description}`);

@@ -67,8 +67,9 @@ export function helpText() {
     "/help — this page",
     "/limits — size ceilings",
     "/id — your Telegram id",
+    "/about — what this bot is",
     "",
-    "<i>Nothing about the servers behind me is ever shown here.</i>",
+    "<blockquote>Tip: a quality button only appears when the source really has it — nothing is invented.</blockquote>",
   ].join("\n");
 }
 
@@ -76,16 +77,20 @@ export function helpText() {
 export function limitsText() {
   const fast = config.urlDeliveryMaxMb;
   const max = config.bufferMaxMb;
+  const table = [
+    "band          delivery",
+    "────────────  ──────────────────────",
+    `≤ ${String(fast).padStart(2)} MB        instant`,
+    `${fast}–${max} MB        streamed, slower`,
+    `> ${max} MB        not available`,
+  ].join("\n");
+
   return [
     "<b>Delivery limits</b>",
     RULE,
-    `⚡ <b>Up to ${fast} MB</b> — delivered instantly.`,
-    `📦 <b>${fast}–${max} MB</b> — streamed through the bot, slower but live-progressed.`,
-    `🚫 <b>Above ${max} MB</b> — not possible on free hosting; the owner can switch to a self-hosted mode.`,
-    "",
-    "<b>Why:</b> Telegram itself fetches links up to 20 MB, and a serverless runtime can move about 28 MB per file.",
-    "",
-    "<i>Tip: 🎵 audio is far smaller than video — a long track usually fits.</i>",
+    `<pre>${table}</pre>`,
+    "<blockquote>Telegram fetches links up to 20 MB itself; a serverless runtime can move about 28 MB per file.",
+    "🎵 Audio is far smaller than video — a long track usually fits.</blockquote>",
   ].join("\n");
 }
 
@@ -110,7 +115,7 @@ export function aboutText() {
     RULE,
     "A downloader that runs entirely on Telegram's serverless platform: no VPS, no queue, no worker.",
     "",
-    "Formats come from the source itself, so a quality button only appears when that quality truly exists.",
+    "<blockquote>Formats come from the source itself, so a quality button only appears when that quality truly exists.</blockquote>",
     "",
     "<i>Please respect creators' rights and local law.</i>",
   ].join("\n");

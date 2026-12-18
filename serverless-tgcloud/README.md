@@ -159,17 +159,38 @@ edit of the same message, so the chat stays clean:
 | `/limits` | the three size bands, with the reason for each |
 | `/diag` | owner only: key present, API reachable, size probe |
 
-### Start picture (no file hosting needed)
+### Why YouTube links are *always* streamed
+
+`googlevideo.com` URLs are signed and IP-bound: they only answer the client that
+resolved them. When we handed such a URL to Telegram it answered
+`Bad Request: failed to get HTTP URL content`, so `needsDirectFetch()` now
+recognises those hosts (and `ytimg`, `ggpht`, `googleusercontent`, `akamaized`)
+and forces the streaming route. Small files still arrive fast; large ones are
+honestly refused instead of failing mysteriously.
+
+### Start picture and ETA GIFs (already on by default)
 
 Serverless cannot store files, but Telegram already stores yours:
 
-1. Send [`assets/start_banner.png`](../assets/start_banner.png) to your bot **with the caption** `/fileid`.
-2. The bot replies with a `file_id` like `AgACAgQAAxkBAAI…`.
-3. Paste it into `config.js` → `startImageFileId: "AgACAg…"` → `npm run push`.
+Out of the box `config.startImageUrl` points at this repo's
+[`assets/start_banner.png`](../assets/start_banner.png) on `raw.githubusercontent.com`,
+and `gifDownloadUrl` / `gifUploadUrl` point at the two ETA animations — Telegram
+fetches them itself, so the banner and the moving GIFs work with **zero setup**.
 
-The same `/fileid` trick sets `gifDownloadFileId` / `gifUploadFileId` for the ETA
-animations. A stale or foreign `file_id` is caught and the bot silently falls
-back to the text menu — the config can never break `/start`.
+Want them hosted by your own bot instead? Send the file to your bot with the
+caption `/fileid`, copy the id into `startImageFileId` / `gifDownloadFileId` /
+`gifUploadFileId` — a set `file_id` wins over the URL. A stale or foreign id is
+caught and the bot falls back to the text menu, so the config can never break
+`/start`.
+
+### Owner tools
+
+| Command | What it does |
+|---|---|
+| `/syncmenu` | publishes the command menu (public list + an owner-only list in your chat) and sets the menu button |
+| `/broadcast <text>` | sends an HTML message to everyone who ever pressed `/start`; runs as paged tasks, drops users who blocked the bot, waits out 429s, and reports the totals |
+| `/audience` | how many users have started the bot |
+| `/diag`, `/fileid` | diagnostics, and reading a `file_id` from any file you send |
 
 ## Testing
 
@@ -200,5 +221,7 @@ committed, never deployed) and runs `node --test test/`:
 | "not configured on this bot yet" | no API key | `config.js` → `typetubeKey` |
 | Files > 19 MB feel slow | they are streamed through the isolate | that is the `bufferMaxMb` route |
 | `file is too big` from Telegram | the source is bigger than its URL cap | lower quality or use audio |
+| `Bad Request: failed to get HTTP URL content` | Telegram tried to fetch an IP-bound link (googlevideo) | fixed: those hosts are always streamed now |
+| YouTube video refused at 28 MB | that is the Serverless ceiling, not a bug | use 🎵 audio, a shorter clip, or the worker |
 | `does not provide an export named 'FORWARD_TIMEOUT_MS'` | a v1 `lib/forward.js` is still on disk (push parses every file) | `config.js` exports the legacy names now, but delete the file: `rm tgcloud/lib/forward.js` |
 | Nothing happens at all | webhook not synced | `npx tgcloud webhook sync`, then `npx tgcloud webhook` |

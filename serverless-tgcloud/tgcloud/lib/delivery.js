@@ -8,16 +8,51 @@
 export const HARD_URL_CAP_MB = 20;
 export const HARD_BUFFER_CAP_MB = 30;
 
+/**
+ * Hosts that only answer the machine that resolved them: they are IP-bound and
+ * signed, with a short expiry. Telegram's fetchers get a 403, which surfaces as
+ * "Bad Request: failed to get HTTP URL content". For these we must stream the
+ * bytes ourselves — there is no URL route.
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function needsDirectFetch(url) {
+  let host = "";
+  try {
+    host = new URL(String(url)).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return (
+    host.endsWith("googlevideo.com") ||
+    host.endsWith("ytimg.com") ||
+    host.includes("ggpht.com") ||
+    host.includes("googleusercontent.com") ||
+    host.endsWith("akamaized.net")
+  );
+}
+
 /** @typedef {"url"|"buffer"|"too_big"|"unknown"} Mode */
 
 /**
- * @param {{bytes: number|null, urlMaxMb: number, bufferMaxMb: number, urlFailed?: boolean}} input
+ * @param {{bytes: number|null, urlMaxMb: number, bufferMaxMb: number, urlFailed?: boolean,
+ *          forceBuffer?: boolean}} input
  * @returns {{mode: Mode, reason: string, limitBytes: number}}
  */
 export function decide(input) {
   const urlMax = Math.min(HARD_URL_CAP_MB, Math.max(1, Number(input.urlMaxMb) || 19)) * 1024 * 1024;
   const bufferMax = Math.min(HARD_BUFFER_CAP_MB, Math.max(1, Number(input.bufferMaxMb) || 28)) * 1024 * 1024;
   const size = Number(input.bytes);
+
+  if (input.forceBuffer) {
+    if (!Number.isFinite(size) || size <= 0) {
+      return { mode: "buffer", reason: "host cannot be fetched by Telegram; streaming", limitBytes: bufferMax };
+    }
+    if (size <= bufferMax) {
+      return { mode: "buffer", reason: "host cannot be fetched by Telegram; streaming", limitBytes: bufferMax };
+    }
+    return { mode: "too_big", reason: "above the Serverless ceiling", limitBytes: bufferMax };
+  }
 
   if (!Number.isFinite(size) || size <= 0) {
     // Unknown size: the URL route still works and costs us nothing, so try it —

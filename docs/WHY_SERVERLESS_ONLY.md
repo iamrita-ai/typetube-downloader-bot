@@ -104,7 +104,19 @@ C. Both               (not recommended)       ── only if you want Serverless
 
 ## 6 · "But this other bot sends 2 GB — why can't you copy it?"
 
-Short answer: **that bot does not run on Serverless either.** Its own README says
+Verified against its file list (GitHub trees API, 70 files):
+
+| Check | Result |
+|---|---|
+| `tgcloud/` directory (required by Telegram Serverless) | **absent** |
+| `.js` modules (the only thing Serverless can execute) | **none — zero files** |
+| `Dockerfile`, `docker-compose.yml` | present |
+
+Telegram Serverless runs *only* JavaScript files inside `tgcloud/`. A repository
+with no `.js` file and no `tgcloud/` folder cannot be deployed there by any
+tool — whatever host it is on, it is a container.
+
+Its own README says
 it ships as a Docker image (`docker compose up -d --build`, "any VPS", Render,
 Fly.io), downloads with a TypeTube CLI + aria2, muxes with **FFmpeg**, and sends
 big files over **MTProto** (Pyrogram) using `api_id` + `api_hash`:
@@ -125,6 +137,11 @@ home: it already runs FFmpeg and yt-dlp in a container, and an MTProto upload pa
 (Pyrogram with `api_id`/`api_hash`) is what would lift it from 50 MB to 2000 MB.
 That is a VPS/Render-Web-Service deployment, not a Serverless one — see
 [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md) and [`DEPLOY_VPS.md`](DEPLOY_VPS.md).
+
+And no yt-dlp fallback exists in `serverless-tgcloud/` for the same reason: yt-dlp
+is a Python program that needs a filesystem, a subprocess and FFmpeg. The Serverless
+project has exactly one engine (TypeTube REST) because that is the only thing it
+*can* have; the Python worker has all three (TypeTube → typetube-node → yt-dlp).
 
 ---
 

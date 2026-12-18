@@ -57,11 +57,14 @@ export const config = {
   /** false = the old forwarder stays off. */
   forwardUpdates: false,
 
-  // --- optional: branding --------------------------------------------------
-  //  Serverless cannot host files, so a picture is referenced by the file_id
-  //  Telegram already has: send the image to your bot with the caption /fileid,
-  //  copy the id here, push. Empty string = text-only /start.
+  // --- branding ------------------------------------------------------------
+  //  Two ways to show artwork, no file hosting needed:
+  //   1. a public https URL that Telegram fetches itself (default, works now)
+  //   2. a file_id from your own bot: send the picture with the caption /fileid
+  //  A set file_id wins over the URL.
   startImageFileId: "",
+  startImageUrl:
+    "https://raw.githubusercontent.com/iamrita-ai/typetube-downloader-bot/main/assets/start_banner.png",
 
   /** Attach the source thumbnail to delivered videos (falls back if refused). */
   showThumbnails: true,
@@ -71,7 +74,15 @@ export const config = {
   //  file_id — zero bytes for us. Send the GIF to your bot once, read the id
   //  with /gifid, paste it here. Empty string = GIF mode off.
   gifDownloadFileId: "",
+  gifDownloadUrl:
+    "https://raw.githubusercontent.com/iamrita-ai/typetube-downloader-bot/main/assets/eta_download.gif",
   gifUploadFileId: "",
+  gifUploadUrl:
+    "https://raw.githubusercontent.com/iamrita-ai/typetube-downloader-bot/main/assets/eta_upload.gif",
+
+  // --- owner tools ---------------------------------------------------------
+  /** Users per broadcast task run (the task re-enqueues itself for the rest). */
+  broadcastChunk: 20,
 };
 
 export default config;

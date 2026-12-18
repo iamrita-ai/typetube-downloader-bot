@@ -5,7 +5,7 @@
 
 import { api, tasks } from "sdk";
 import { config } from "../lib/config.js";
-import { decide, tooBigMessage } from "../lib/delivery.js";
+import { decide, needsDirectFetch, tooBigMessage } from "../lib/delivery.js";
 import { duration as fmtDuration, escapeHtml, shorten } from "../lib/format.js";
 import { alertOwner, outcomeLine } from "../lib/owner.js";
 import { DeliveryError, progressWriter, sendByBytes, sendByUrl } from "../lib/send.js";
@@ -58,7 +58,15 @@ export default async function deliver(input) {
 
   try {
     const size = await probeSize(choice.url);
-    let plan = decide({ bytes: size, urlMaxMb: limits.urlMaxMb, bufferMaxMb: limits.bufferMaxMb });
+    // googlevideo & co. are IP-bound and signed: Telegram's fetchers get a 403,
+    // which is the "failed to get HTTP URL content" the owner sees. Stream those.
+    const forceBuffer = needsDirectFetch(choice.url);
+    let plan = decide({
+      bytes: size,
+      urlMaxMb: limits.urlMaxMb,
+      bufferMaxMb: limits.bufferMaxMb,
+      forceBuffer,
+    });
 
     if (plan.mode === "too_big") {
       await tooBig(chatId, messageId, size, kind, limits);
@@ -68,7 +76,7 @@ export default async function deliver(input) {
     // ---- route 1: Telegram fetches the URL itself ------------------------
     if (plan.mode === "url") {
       await writer({ stage: "download", done: 0, total: size ?? 0, startedAt });
-      await showGif(config.gifDownloadFileId, "⬇️ <b>Downloading…</b>");
+      await showGif(config.gifDownloadFileId || config.gifDownloadUrl, "⬇️ <b>Downloading…</b>");
       try {
         await sendByUrl({
           chatId,
@@ -94,13 +102,16 @@ export default async function deliver(input) {
           bufferMaxMb: limits.bufferMaxMb,
           urlFailed: true,
         });
-        if (failure.kind === "too_big" && fallback.mode !== "too_big") plan = fallback;
-        else throw failure;
+        if ((failure.kind === "too_big" || failure.urlFetchFailed) && fallback.mode !== "too_big") {
+          plan = fallback;
+        } else {
+          throw failure;
+        }
       }
     }
 
     // ---- route 2: stream it through the isolate --------------------------
-    await showGif(config.gifDownloadFileId, "⬇️ <b>Downloading…</b>");
+    await showGif(config.gifDownloadFileId || config.gifDownloadUrl, "⬇️ <b>Downloading…</b>");
     await writer({ stage: "download", done: 0, total: size ?? 0, startedAt });
 
     let gifSwapped = false;
@@ -117,7 +128,7 @@ export default async function deliver(input) {
         if (state.stage === "upload" && !gifSwapped) {
           gifSwapped = true;
           await dropGif();
-          await showGif(config.gifUploadFileId, "⬆️ <b>Uploading…</b>");
+          await showGif(config.gifUploadFileId || config.gifUploadUrl, "⬆️ <b>Uploading…</b>");
         }
         await writer({ stage: state.stage ?? "download", ...state });
       },

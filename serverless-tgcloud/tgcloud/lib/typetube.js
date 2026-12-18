@@ -86,6 +86,12 @@ export async function resolveMedia(url) {
 
   let result = await getJson("/resolve", { url });
 
+  // A single retry: the isolate has no timers, but a dropped connection is
+  // common on mobile networks and the second attempt almost always succeeds.
+  if (!result.ok && result.code === "NETWORK") {
+    result = await getJson("/resolve", { url });
+  }
+
   // Expired/rotated key -> try the documented token exchange once.
   if (!result.ok && (result.status === 401 || result.code === "UNAUTHORIZED")) {
     const token = await exchangeToken();

@@ -62,7 +62,11 @@ const BOT_METHODS = [
 
 function callBotApi(method, params) {
   world.calls.push({ method, params });
-  const failure = world.config.botApiError;
+  const configured =
+    typeof world.config.botApiError === "function"
+      ? world.config.botApiError(method, params)
+      : world.config.botApiError;
+  const failure = configured;
   if (failure && failure.method === method) {
     const limited = typeof failure.remaining === "number";
     if (!limited || failure.remaining > 0) {
