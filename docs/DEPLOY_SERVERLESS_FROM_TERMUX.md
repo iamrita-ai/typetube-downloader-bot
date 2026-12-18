@@ -235,13 +235,29 @@ Test clip
 ```
 
 5. **/diag** (owner only) — key present? API reachable? what size does the CDN report?
+   `resolve: ok` means downloads will work; `NETWORK` means the isolate could not
+   reach the resolver and is worth one retry.
+6. **/syncmenu** (owner only) — publishes the command menu to everyone and an
+   extra owner list (`/diag /fileid /audience /broadcast`) in your own chat.
+7. **/broadcast <text>** (owner only, needs `ownerId`) — message everyone who has
+   pressed `/start`. It is paged (20 per run), re-queues itself until done, drops
+   users who blocked the bot, and waits out any `retry_after`. `/audience` shows
+   the count.
+
+> Why a YouTube video sometimes refuses: Telegram cannot fetch `googlevideo.com`
+> links at all (they are signed and IP-bound), so those downloads are streamed
+> through the isolate and capped at 28 MB. That is a platform ceiling, not a bug —
+> the bot says so instead of failing with a Telegram error.
 
 ---
 
 ## 9 · Optional: branding (start picture + ETA GIFs)
 
-Serverless cannot host files, but Telegram already stores yours — a `file_id` is
-free and weightless:
+**Nothing to do.** `config.startImageUrl`, `gifDownloadUrl` and `gifUploadUrl`
+already point at the repo's own assets on `raw.githubusercontent.com`, so the
+`/start` banner and the animated ETA GIFs appear on a fresh deploy. Override them
+only if you want your own artwork — Serverless cannot host files, but Telegram
+already stores yours, and a `file_id` is free and weightless:
 
 ```bash
 # 1. send a picture (or GIF) to your bot TWICE:
@@ -253,9 +269,8 @@ nano tgcloud/lib/config.js
 npm run push
 ```
 
-A banner ships with the repo: [`assets/start_banner.png`](../assets/start_banner.png).
-If a `file_id` is ever wrong, `/start` falls back to the text menu instead of
-failing — you cannot brick the bot with it.
+A set `file_id` beats the default URL. If a `file_id` is ever wrong, `/start`
+falls back to the text menu instead of failing — you cannot brick the bot with it.
 
 ### ETA GIFs (same mechanism)
 
