@@ -25,6 +25,8 @@ built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 | Files above **28 MB** | ❌ | Hard ceiling of this runtime — see below |
 | Any 2 GB file | ❌ | Not possible on Serverless by anyone: the public Bot API caps uploads at 50 MB, and 2 GB needs a self-hosted Bot API server on a real machine |
 | Live progress: MB done/total, %, speed, ETA | ✅ | Real byte counters while streaming |
+| Rich UI: start picture, inline menu, panels, cancel | ✅ | `startImageFileId` + `h:` callbacks |
+| Video thumbnails + quality picker | ✅ | the source artwork travels with the file |
 | ETA GIF during download and upload | ✅ optional | Uses a `file_id` you upload once (`/gifid`) |
 | Instant owner alerts, `/diag` | ✅ | Owner-only, nothing leaks to users |
 | yt-dlp fallback, ffmpeg remux, 50 MB / 2 GB uploads | ❌ | Needs a real machine — see [`docs/WHY_SERVERLESS_ONLY.md`](../docs/WHY_SERVERLESS_ONLY.md) |
@@ -144,6 +146,31 @@ The GIF appears while the file moves and is deleted when the media arrives.
 
 ---
 
+## The interface
+
+`/start` answers with a picture (if configured) and a menu; every panel is an
+edit of the same message, so the chat stays clean:
+
+| Surface | What it looks like |
+|---|---|
+| `/start` | banner + "Send me a link…" + buttons **📥 How it works · 📊 Limits · 🆔 My id** (plus **🩺 Diagnostics** for the owner) |
+| link | title, length, platform, format count, then quality buttons in rows of two and **✖ Cancel** |
+| delivery | one card that turns into ⬇️ Downloading → ⬆️ Uploading → the file (with its thumbnail) |
+| `/limits` | the three size bands, with the reason for each |
+| `/diag` | owner only: key present, API reachable, size probe |
+
+### Start picture (no file hosting needed)
+
+Serverless cannot store files, but Telegram already stores yours:
+
+1. Send [`assets/start_banner.png`](../assets/start_banner.png) to your bot **with the caption** `/fileid`.
+2. The bot replies with a `file_id` like `AgACAgQAAxkBAAI…`.
+3. Paste it into `config.js` → `startImageFileId: "AgACAg…"` → `npm run push`.
+
+The same `/fileid` trick sets `gifDownloadFileId` / `gifUploadFileId` for the ETA
+animations. A stale or foreign `file_id` is caught and the bot silently falls
+back to the text menu — the config can never break `/start`.
+
 ## Testing
 
 ```bash
@@ -167,6 +194,7 @@ committed, never deployed) and runs `node --test test/`:
 | Symptom | Cause | Fix |
 |---|---|---|
 | `/diag` says `key: missing` | placeholder in `config.js` | paste the real TypeTube key |
+| `AbortSignal is not defined` | fixed in v2.1 — the isolate has no `AbortSignal` | update `tgcloud/lib/env.js` + `lib/typetube.js`, or `rm -rf tgcloud` and re-copy |
 | `TASK_NOT_FOUND` in the logs | `tasks/` was never pushed | `npx tgcloud push` (full push, no file args) |
 | Buttons answer "This offer expired" | KV entry past its 1 h TTL | resend the link |
 | "not configured on this bot yet" | no API key | `config.js` → `typetubeKey` |

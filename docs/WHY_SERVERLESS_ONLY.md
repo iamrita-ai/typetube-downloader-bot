@@ -102,7 +102,33 @@ C. Both               (not recommended)       ── only if you want Serverless
 
 ---
 
-## 6 · "Why not just set the limit to 2048 MB?"
+## 6 · "But this other bot sends 2 GB — why can't you copy it?"
+
+Short answer: **that bot does not run on Serverless either.** Its own README says
+it ships as a Docker image (`docker compose up -d --build`, "any VPS", Render,
+Fly.io), downloads with a TypeTube CLI + aria2, muxes with **FFmpeg**, and sends
+big files over **MTProto** (Pyrogram) using `api_id` + `api_hash`:
+
+| What it needs | Available in a Serverless isolate |
+|---|---|
+| a Docker container / VPS | ❌ there is no container |
+| FFmpeg + aria2 binaries | ❌ no filesystem, no processes |
+| Pyrogram + arbitrary npm/pip packages | ❌ only the platform `sdk` |
+| raw MTProto sockets | ❌ only the SDK's `fetch` |
+| MTProto's 2000 MB ceiling | — that is a *protocol* limit, not a hosting one |
+
+So the 2 GB ceiling exists — **behind a protocol and a machine you don't get on
+Serverless**. Nothing was "not integrated": there is no place to put it.
+
+**If you want those 2 GB**, the Python worker in [`../app`](../app) is the right
+home: it already runs FFmpeg and yt-dlp in a container, and an MTProto upload path
+(Pyrogram with `api_id`/`api_hash`) is what would lift it from 50 MB to 2000 MB.
+That is a VPS/Render-Web-Service deployment, not a Serverless one — see
+[`DEPLOY_RENDER.md`](DEPLOY_RENDER.md) and [`DEPLOY_VPS.md`](DEPLOY_VPS.md).
+
+---
+
+## 7 · "Why not just set the limit to 2048 MB?"
 
 Because these are not settings of the bot — they are the size of the pipe:
 
@@ -124,7 +150,7 @@ to 50 MB are enough for most people and fit a Render **Web Service** →
 
 ---
 
-## 7 · Honest expectations
+## 8 · Honest expectations
 
 * A 15 MB video arrives in a second or two (Telegram fetches it from the CDN).
 * A 24 MB video takes as long as the isolate needs to move 24 MB twice

@@ -3,6 +3,7 @@
 
 import { fetch } from "sdk";
 import { config } from "./config.js";
+import { timeoutSignal } from "./env.js";
 
 const TIMEOUT_MS = 20000;
 
@@ -27,7 +28,7 @@ async function getJson(path, params, bearer) {
 
   let response;
   try {
-    response = await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    response = await fetch(url, { method: "GET", headers, signal: timeoutSignal(TIMEOUT_MS) });
   } catch (error) {
     return { ok: false, code: "NETWORK", message: String(error?.message ?? error), status: 0 };
   }
@@ -102,7 +103,7 @@ export async function resolveMedia(url) {
  * @returns {Promise<number|null>} bytes, or null when the server won't say
  */
 export async function probeSize(url) {
-  const timeout = () => AbortSignal.timeout(12000);
+  const timeout = () => timeoutSignal(12000);
 
   try {
     const head = await fetch(url, { method: "HEAD", signal: timeout() });

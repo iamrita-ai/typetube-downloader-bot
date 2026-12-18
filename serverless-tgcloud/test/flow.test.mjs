@@ -11,7 +11,8 @@ import { config } from "../tgcloud/lib/config.js";
 // A real-looking key and an owner, so the flow is not blocked by placeholders.
 config.typetubeKey = "tt_test_key_local";
 config.ownerId = 7;
-import messageHandler, { keyboardFor } from "../tgcloud/handlers/message.js";
+import messageHandler from "../tgcloud/handlers/message.js";
+import { choicesKeyboard } from "../tgcloud/lib/cards.js";
 import callbackHandler from "../tgcloud/handlers/callback_query.js";
 import deliverTask, { buildCaption } from "../tgcloud/tasks/deliver.js";
 
@@ -87,20 +88,22 @@ test("a link produces a resolve card with format buttons", async () => {
   const buttons = card.params.reply_markup.inline_keyboard.flat();
   assert.deepEqual(
     buttons.map((button) => button.text),
-    ["🎬 360p", "🎵 128 kbps"],
+    ["🎬 360p", "🎵 128 kbps", "✖ Cancel"],
   );
   assert.ok(buttons[0].callback_data.length <= 64, "callback_data must fit Telegram's 64-byte cap");
   assert.ok(stub.world.store.size >= 1, "the selection must be remembered for the tap");
 });
 
-test("keyboardFor() lays buttons out two per row", () => {
-  const rows = keyboardFor("sel1", [
+test("choicesKeyboard() lays formats out two per row and adds Cancel", () => {
+  const keyboard = choicesKeyboard("sel1", [
     { index: 0, label: "a" },
     { index: 1, label: "b" },
     { index: 2, label: "c" },
   ]);
-  assert.deepEqual(rows.map((row) => row.length), [2, 1]);
+  const rows = keyboard.inline_keyboard;
+  assert.deepEqual(rows.map((row) => row.length), [2, 1, 1]);
   assert.equal(rows[0][0].callback_data, "q:sel1:0");
+  assert.equal(rows[2][0].callback_data, "h:cancel");
 });
 
 test("an unsupported or failing resolve explains itself and pings the owner", async () => {
@@ -276,7 +279,7 @@ test("the resolve step is throttled per user", async () => {
   await messageHandler({ ...MESSAGE }, { update: { message: MESSAGE } });
 
   const throttled = calls("sendMessage").map((call) => call.params.text);
-  assert.ok(throttled.some((text) => /give me a few seconds/.test(text)));
+  assert.ok(throttled.some((text) => /a few seconds please/.test(text)));
 });
 
 test("static commands never call the network", async () => {
@@ -286,6 +289,7 @@ test("static commands never call the network", async () => {
   }
   assert.equal(stub.world.http.length, 0, "commands must not hit the API");
   assert.equal(calls("sendMessage").length, 4);
+  assert.ok(calls("sendMessage")[0].params.reply_markup.inline_keyboard.length >= 2, "/start shows a menu");
   assert.match(calls("sendMessage")[2].params.text, /28 MB/, "/limits states the ceiling");
 });
 
@@ -298,4 +302,87 @@ test("a task without a URL degrades to an owner note instead of throwing", async
   setup();
   await deliverTask({ chatId: 42, messageId: 1 }, {});
   assert.equal(stub.world.http.length, 0);
+});
+
+test("resolve works when the runtime has no AbortSignal (the isolate has none)", async () => {
+  setup();
+  const saved = globalThis.AbortSignal;
+  // The Serverless isolate does not expose AbortSignal at all.
+  delete globalThis.AbortSignal;
+  try {
+    const { selectionId } = await resolveLink();
+    assert.ok(selectionId, "a link still resolves without AbortSignal");
+    assert.equal(stub.world.calls.filter((c) => c.method === "sendMessage").length >= 2, true);
+  } finally {
+    globalThis.AbortSignal = saved;
+  }
+});
+
+test("videos are sent with the source thumbnail", async () => {
+  setup({ size: 5 * MB });
+  await tapAndDeliver(0);
+  const sent = lastCall("sendVideo");
+  assert.equal(sent.thumbnail, "https://img.test/t.jpg");
+});
+
+test("a rejected thumbnail is dropped instead of losing the file", async () => {
+  setup({ size: 5 * MB });
+  stub.world.config.botApiError = {
+    method: "sendVideo",
+    code: 400,
+    description: "Bad Request: wrong file identifier/HTTP URL specified for thumbnail",
+    parameters: {},
+    remaining: 1,
+  };
+  await tapAndDeliver(0);
+  const attempts = calls("sendVideo");
+  assert.equal(attempts.length, 2, "one retry without the thumbnail");
+  assert.equal(attempts[0].params.thumbnail, "https://img.test/t.jpg");
+  assert.equal(attempts[1].params.thumbnail, undefined);
+});
+
+test("/start uses the configured picture and falls back to text when it fails", async () => {
+  setup();
+  const { config } = await import("../tgcloud/lib/config.js");
+
+  config.startImageFileId = "PHOTO_FILE_ID";
+  await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text: "/start" }, {});
+  const photo = calls("sendPhoto").at(-1);
+  assert.ok(photo, "sendPhoto is used when a start image is configured");
+  assert.equal(photo.params.photo, "PHOTO_FILE_ID");
+  assert.equal(photo.params.parse_mode, "HTML");
+  assert.ok(photo.params.reply_markup.inline_keyboard.length >= 2);
+
+  stub.world.config.botApiError = { method: "sendPhoto", code: 400, description: "Bad Request: wrong file_id" };
+  const before = calls("sendMessage").length;
+  await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text: "/start" }, {});
+  assert.equal(calls("sendMessage").length, before + 1, "a stale picture must not cost the menu");
+  config.startImageFileId = "";
+});
+
+test("menu panels are edited in place, and diagnostics are owner-only", async () => {
+  setup();
+  const { config } = await import("../tgcloud/lib/config.js");
+
+  await callbackHandler(
+    { id: "cb", data: "h:help", from: { id: 7 }, message: { message_id: 5, chat: { id: 42 } } },
+    {},
+  );
+  assert.match(lastCall("editMessageText").text, /How it works/);
+
+  await callbackHandler(
+    { id: "cb2", data: "h:diag", from: { id: 99 }, message: { message_id: 5, chat: { id: 42 } } },
+    {},
+  );
+  assert.match(lastCall("answerCallbackQuery").text, /Owner only/);
+  assert.equal(config.ownerId, 7);
+});
+
+test("cancel removes the offer message", async () => {
+  setup();
+  await callbackHandler(
+    { id: "cb", data: "h:cancel", from: { id: 7 }, message: { message_id: 5, chat: { id: 42 } } },
+    {},
+  );
+  assert.equal(lastCall("deleteMessage").message_id, 5);
 });

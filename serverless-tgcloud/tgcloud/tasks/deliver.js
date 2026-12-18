@@ -77,6 +77,7 @@ export default async function deliver(input) {
           duration: input?.duration ?? 0,
           caption,
           performer: input?.platform,
+          thumbnail: config.showThumbnails ? input?.thumbnail || "" : "",
         });
         await dropGif();
         await clearCard(chatId, messageId);
@@ -110,6 +111,7 @@ export default async function deliver(input) {
       duration: input?.duration ?? 0,
       caption,
       performer: input?.platform,
+      thumbnail: config.showThumbnails ? input?.thumbnail || "" : "",
       totalBytes: size,
       onProgress: async (state) => {
         if (state.stage === "upload" && !gifSwapped) {
@@ -216,8 +218,18 @@ export function buildCaption(input) {
   const lines = [`<b>${escapeHtml(shorten(input?.title ?? "media", 180))}</b>`];
   const duration = Number(input?.duration) || 0;
   const platform = String(input?.platform ?? "").trim();
-  if (duration || platform) {
-    lines.push(`🎞 ${duration ? fmtDuration(duration) : "—"}${platform ? ` · ${escapeHtml(platform)}` : ""}`);
+  const quality = String(input?.choice?.label ?? "").replace(/^[^\w]*/, "").trim();
+
+  const meta = [
+    duration ? fmtDuration(duration) : "",
+    platform ? escapeHtml(platform) : "",
+    quality ? escapeHtml(quality) : "",
+  ].filter(Boolean);
+  if (meta.length) lines.push(`🎞 ${meta.join(" · ")}`);
+
+  const source = String(input?.sourceUrl ?? "").trim();
+  if (source.startsWith("http")) {
+    lines.push(`🔗 <a href="${escapeHtml(source)}">source</a>`);
   }
   return lines.join("\n");
 }

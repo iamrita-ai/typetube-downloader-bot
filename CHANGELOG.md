@@ -90,6 +90,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   to `push` + `webhook sync` + `webhook`, refusing to deploy if the config is
   still placeholder-only.
 
+### Fixed (downloads were broken on the real platform)
+
+- **`AbortSignal is not defined`** — every resolve failed with `code: NETWORK`
+  because the isolate has no `AbortSignal`. All timeouts now go through
+  `lib/env.js → timeoutSignal()`, which feature-detects `AbortSignal.timeout`,
+  then `AbortController`, then falls back to `undefined` (a legal `fetch` option).
+  Regression test deletes `globalThis.AbortSignal` and resolves a link anyway.
+
+### Added (interface rework)
+
+- `lib/cards.js`: every text and keyboard in one place — welcome, help, limits,
+  id, about, resolve card, quality keyboard (rows of two + **✖ Cancel**).
+- `/start` now sends a **picture** (`config.startImageFileId`, captured with the
+  new owner command `/fileid`) with the menu as its caption, and falls back to
+  text if the `file_id` is stale.
+- Inline menu everywhere: **📥 How it works · 📊 Limits · 🆔 My id**, plus
+  **🩺 Diagnostics** for the owner; panels are edited in place (`h:` callbacks),
+  cancelling deletes the message.
+- Delivered videos carry the **source thumbnail** (`thumbnail`, with a retry
+  without it if Telegram refuses the image) and the chosen quality in the
+  caption, plus a back-link to the source.
+- `assets/start_banner.png`: 16:9 dark-blue banner for `/start`.
+- 46 checks (was 40), including the missing-`AbortSignal` regression, thumbnail
+  fallback, start-picture fallback and owner-only diagnostics.
+
 ### Fixed (`npm test` on Node 22+)
 
 - `test/run-tests.mjs` passed a **directory** to `node --test`. Node 22 changed

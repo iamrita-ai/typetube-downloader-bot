@@ -1,61 +1,87 @@
 // Every incoming message.
-//   /start /help /id           -> answered instantly
-//   /limits                    -> what this hosting mode can deliver
-//   /diag /gifid               -> owner only
-//   any supported link         -> resolve with TypeTube, show format buttons
+//   /start /help /limits /id /about   -> rich panels, no network
+//   /diag /fileid                     -> owner only
+//   any supported link                -> TypeTube resolve -> format buttons
 
+import { api } from "sdk";
 import { config } from "../lib/config.js";
+import {
+  PANELS,
+  aboutText,
+  choicesKeyboard,
+  helpText,
+  idText,
+  limitsText,
+  mainKeyboard,
+  panelText,
+  resolveText,
+  welcomeText,
+} from "../lib/cards.js";
 import { alertOwner, isOwner } from "../lib/owner.js";
 import { buildChoices, normalise } from "../lib/media.js";
-import { duration as fmtDuration, escapeHtml, shorten } from "../lib/format.js";
+import { escapeHtml, shorten } from "../lib/format.js";
 import { allowRequest, newId, saveSelection } from "../lib/state.js";
 import { resolveMedia, selfCheck } from "../lib/typetube.js";
-import { api } from "sdk";
 
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/i;
 
 export default async function handler(message, ctx) {
   const chatId = message?.chat?.id;
   const userId = message?.from?.id;
-  const text = String(message?.text ?? "").trim();
+  const text = String(message?.text ?? "").trim() || String(message?.caption ?? "").trim();
   if (!chatId) return { skipped: "no chat" };
 
-  // --- owner: capture a GIF file_id ---------------------------------------
-  if (text.startsWith("/gifid")) {
+  if (text === "/start" || text.startsWith("/start ")) {
+    await sendWelcome(chatId, userId);
+    return { handled: "start" };
+  }
+
+  if (text === "/help" || text === "/about") {
+    const panel = text === "/about" ? PANELS.about : PANELS.help;
+    await api.sendMessage({
+      chat_id: chatId,
+      text: panelText(panel, { userId }),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: mainKeyboard(isOwner(userId)),
+    });
+    return { handled: panel };
+  }
+
+  if (text === "/limits") {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: limitsText(),
+      parse_mode: "HTML",
+      reply_markup: mainKeyboard(isOwner(userId)),
+    });
+    return { handled: "limits" };
+  }
+
+  if (text === "/id") {
+    await api.sendMessage({ chat_id: chatId, text: idText(userId), parse_mode: "HTML" });
+    return { handled: "id" };
+  }
+
+  if (text.startsWith("/fileid") || text.startsWith("/gifid")) {
     if (!isOwner(userId)) return { skipped: "owner only" };
-    const fileId = message?.animation?.file_id ?? message?.document?.file_id ?? message?.video?.file_id;
+    const fileId = firstFileId(message);
     await api.sendMessage({
       chat_id: chatId,
       parse_mode: "HTML",
       text: fileId
-        ? `File id:\n<code>${escapeHtml(fileId)}</code>\n\nSend it with a caption (not as a command) to get its id, then paste it into <code>lib/config.js</code> as <code>gifDownloadFileId</code> / <code>gifUploadFileId</code>.`
-        : "Send the GIF <b>with</b> the caption <code>/gifid</code> so I can read its file id.",
+        ? [
+            "<b>File id captured</b>",
+            `<code>${escapeHtml(fileId)}</code>`,
+            "",
+            "Paste it into <code>tgcloud/lib/config.js</code>:",
+            "<code>startImageFileId</code> for the /start picture,",
+            "<code>gifDownloadFileId</code> / <code>gifUploadFileId</code> for the ETA animations.",
+            "Then: <code>npm run push</code>.",
+          ].join("\n")
+        : "Send the picture or GIF <b>with the caption</b> <code>/fileid</code> so I can read its id.",
     });
-    return { handled: "gifid" };
-  }
-
-  if (text === "/start" || text.startsWith("/start ")) {
-    await api.sendMessage({ chat_id: chatId, text: welcomeText(), parse_mode: "HTML" });
-    return { handled: "start" };
-  }
-
-  if (text === "/help") {
-    await api.sendMessage({ chat_id: chatId, text: helpText(), parse_mode: "HTML", disable_web_page_preview: true });
-    return { handled: "help" };
-  }
-
-  if (text === "/id") {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: `Your Telegram id: <code>${escapeHtml(userId ?? "unknown")}</code>`,
-      parse_mode: "HTML",
-    });
-    return { handled: "id" };
-  }
-
-  if (text === "/limits") {
-    await api.sendMessage({ chat_id: chatId, text: limitsText(), parse_mode: "HTML" });
-    return { handled: "limits" };
+    return { handled: "fileid" };
   }
 
   if (text === "/diag") {
@@ -72,15 +98,18 @@ export default async function handler(message, ctx) {
   // --- media links --------------------------------------------------------
   const match = URL_PATTERN.exec(text);
   if (!match) {
-    await api.sendMessage({ chat_id: chatId, text: helpText(), parse_mode: "HTML", disable_web_page_preview: true });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: welcomeText(),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: mainKeyboard(isOwner(userId)),
+    });
     return { handled: "no-link" };
   }
 
   if (!(await allowRequest(userId, config.userCooldownS))) {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: "⏳ One link at a time — give me a few seconds.",
-    });
+    await api.sendMessage({ chat_id: chatId, text: "⏳ One link at a time — a few seconds please." });
     return { handled: "throttled" };
   }
 
@@ -92,8 +121,8 @@ export default async function handler(message, ctx) {
     const friendly =
       result.code === "NO_KEY"
         ? "⚙️ Downloads are not configured on this bot yet. The owner has been notified."
-        : "😕 I could not read that link. It may be private, region-locked, or not supported.";
-    await api.sendMessage({ chat_id: chatId, text: friendly });
+        : "😕 I could not read that link — it may be private, region-locked, or not supported.";
+    await api.sendMessage({ chat_id: chatId, text: friendly, reply_markup: mainKeyboard(isOwner(userId)) });
     await alertOwner(
       `❌ <b>Resolve failed</b>\nengine: typetube-rest\ncode: <code>${escapeHtml(result.code)}</code>\n` +
         `detail: ${escapeHtml(shorten(result.message, 180))}\nurl: ${escapeHtml(url)}`,
@@ -103,10 +132,7 @@ export default async function handler(message, ctx) {
 
   const media = normalise(result.data);
   if (!media) {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: "😕 No downloadable stream came back for that link.",
-    });
+    await api.sendMessage({ chat_id: chatId, text: "😕 No downloadable stream came back for that link." });
     await alertOwner(
       `❌ <b>No streams</b>\nengine: typetube-rest\nurl: ${escapeHtml(url)}\n` +
         `payload keys: <code>${escapeHtml(Object.keys(result.data ?? {}).slice(0, 12).join(","))}</code>`,
@@ -116,34 +142,82 @@ export default async function handler(message, ctx) {
 
   const choices = buildChoices(media, { maxHeight: config.maxVideoHeight });
   if (choices.length === 0) {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: `😕 Nothing I can deliver without re-encoding. Try another link.`,
-    });
+    await api.sendMessage({ chat_id: chatId, text: "😕 Nothing I can deliver from that link without re-encoding." });
     return { resolved: false, code: "NO_CHOICE" };
   }
 
-  const selection = {
-    id: newId(),
+  const selectionId = newId();
+  await saveSelection({
+    id: selectionId,
     chatId,
     userId,
     url,
     title: media.title,
     duration: media.duration,
     platform: media.platform,
+    thumbnail: media.thumbnail,
     choices: choices.map(({ index, ...rest }) => rest),
-  };
-  await saveSelection(selection);
+  });
 
   await api.sendMessage({
     chat_id: chatId,
-    text: cardText(media),
+    text: resolveText(media, { count: choices.length }),
     parse_mode: "HTML",
-    disable_web_page_preview: true,
-    reply_markup: { inline_keyboard: keyboardFor(selection.id, choices) },
+    disable_web_page_preview: false,
+    reply_markup: choicesKeyboard(selectionId, choices),
   });
 
   return { resolved: true, choices: choices.length, platform: media.platform };
+}
+
+/**
+ * /start: a picture when the owner has configured one, text otherwise.
+ * @param {number} chatId
+ * @param {number|undefined} userId
+ * @returns {Promise<void>}
+ */
+async function sendWelcome(chatId, userId) {
+  const keyboard = mainKeyboard(isOwner(userId));
+  const photo = String(config.startImageFileId ?? "").trim();
+  if (photo) {
+    try {
+      await api.sendPhoto({
+        chat_id: chatId,
+        photo,
+        caption: welcomeText(),
+        parse_mode: "HTML",
+        reply_markup: keyboard,
+      });
+      return;
+    } catch {
+      // a stale file_id must not cost the user their start menu
+    }
+  }
+  await api.sendMessage({
+    chat_id: chatId,
+    text: welcomeText(),
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    reply_markup: keyboard,
+  });
+}
+
+/**
+ * @param {any} message
+ * @returns {string|null}
+ */
+function firstFileId(message) {
+  const candidates = [
+    message?.photo?.[message.photo.length - 1],
+    message?.animation,
+    message?.video,
+    message?.document,
+    message?.audio,
+  ];
+  for (const item of candidates) {
+    if (item?.file_id) return String(item.file_id);
+  }
+  return null;
 }
 
 /**
@@ -154,76 +228,4 @@ function cleanUrl(raw) {
   return raw.replace(/[),.;!?]+$/, "");
 }
 
-/**
- * @param {{title: string, duration: number, platform: string}} media
- * @returns {string}
- */
-function cardText(media) {
-  const lines = [
-    `<b>${escapeHtml(shorten(media.title, 90))}</b>`,
-    `🎞 ${media.duration ? fmtDuration(media.duration) : "unknown length"} · ${escapeHtml(media.platform)}`,
-    "",
-    "Pick a format 👇",
-    `<i>Up to ${config.urlDeliveryMaxMb} MB per file in this hosting mode.</i>`,
-  ];
-  return lines.join("\n");
-}
-
-/**
- * @param {string} selectionId
- * @param {Array<{index: number, label: string}>} choices
- * @returns {Array<Array<{text: string, callback_data: string}>>}
- */
-export function keyboardFor(selectionId, choices) {
-  const buttons = choices.map((choice) => ({
-    text: choice.label,
-    callback_data: `q:${selectionId}:${choice.index}`,
-  }));
-  const rows = [];
-  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
-  return rows;
-}
-
-function welcomeText() {
-  return [
-    "<b>TypeTube Downloader</b>",
-    "",
-    "Send me a link from YouTube, Instagram, TikTok, X, SoundCloud, Spotify, JioSaavn and more.",
-    "I show the formats, you tap one, and the file arrives here with a live progress card.",
-    "",
-    "/help — commands",
-    "/limits — what this bot can deliver",
-  ].join("\n");
-}
-
-function helpText() {
-  return [
-    "<b>How to use</b>",
-    "",
-    "1. Send a video or audio link.",
-    "2. Tap 🎬 video or 🎵 audio.",
-    "3. Watch the card: MB done/total, speed and ETA.",
-    "",
-    "<b>Commands</b>",
-    "/start — welcome",
-    "/help — this message",
-    "/id — your Telegram id",
-    "/limits — size limits of this hosting mode",
-    "",
-    `<i>${escapeHtml(config.botUsername)}</i>`,
-  ].join("\n");
-}
-
-function limitsText() {
-  return [
-    "<b>Delivery limits</b>",
-    "",
-    `📥 Up to ${config.urlDeliveryMaxMb} MB — delivered instantly.`,
-    `📦 ${config.urlDeliveryMaxMb}–${config.bufferMaxMb} MB — streamed through the bot (slower).`,
-    `🚫 Above ${config.bufferMaxMb} MB — not possible in this hosting mode.`,
-    "",
-    "Audio is usually far smaller than video, so it almost always fits.",
-  ].join("\n");
-}
-
-export const _internals = { cleanUrl, cardText, welcomeText, helpText, limitsText };
+export const _internals = { cleanUrl, welcomeText, helpText, limitsText, firstFileId };

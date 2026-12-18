@@ -24,35 +24,33 @@ export class DeliveryError extends Error {
 /**
  * Route 1 — hand Telegram a URL.
  * @param {{chatId: number, choice: any, title: string, duration: number, caption: string,
- *          performer?: string, threadId?: number}} input
+ *          performer?: string, thumbnail?: string, threadId?: number}} input
  * @returns {Promise<any>} the sent Message
  */
 export async function sendByUrl(input) {
   const { choice, chatId, title, duration, caption } = input;
-  const common = {
+  const method = choice.kind === "audio" ? "sendAudio" : "sendVideo";
+
+  /**
+   * @param {boolean} withThumbnail
+   * @returns {Record<string, unknown>}
+   */
+  const params = (withThumbnail) => ({
     chat_id: chatId,
     caption,
     parse_mode: "HTML",
     duration: duration || undefined,
+    title: choice.kind === "audio" ? title : undefined,
+    performer: choice.kind === "audio" ? input.performer || undefined : undefined,
+    ...(withThumbnail ? { thumbnail: input.thumbnail || undefined } : {}),
+    ...(choice.kind === "audio"
+      ? { audio: choice.url }
+      : { video: choice.url, supports_streaming: true, height: choice.height || undefined }),
     ...(input.threadId ? { message_thread_id: input.threadId } : {}),
-  };
+  });
 
   try {
-    if (choice.kind === "audio") {
-      return await api.sendAudio({
-        ...common,
-        audio: choice.url,
-        title,
-        performer: input.performer || undefined,
-      });
-    }
-    return await api.sendVideo({
-      ...common,
-      video: choice.url,
-      supports_streaming: true,
-      width: undefined,
-      height: choice.height || undefined,
-    });
+    return await callWithThumbnailFallback(method, params);
   } catch (error) {
     throw translate(error);
   }
@@ -61,7 +59,7 @@ export async function sendByUrl(input) {
 /**
  * Route 2 — stream the file through the isolate, then upload the bytes.
  * @param {{chatId: number, choice: any, title: string, duration: number, caption: string,
- *          performer?: string, messageId?: number, totalBytes?: number|null,
+ *          performer?: string, thumbnail?: string, messageId?: number, totalBytes?: number|null,
  *          onProgress?: (state: {done: number, total: number, startedAt: number,
  *                                 stage?: "download"|"upload"}) => Promise<void>,
  *          threadId?: number}} input
@@ -126,19 +124,40 @@ export async function sendByBytes(input) {
     ...(input.threadId ? { message_thread_id: input.threadId } : {}),
   };
 
+  const method = choice.kind === "audio" ? "sendAudio" : "sendVideo";
+  const params = (withThumbnail) => ({
+    ...common,
+    ...(withThumbnail ? { thumbnail: input.thumbnail || undefined } : {}),
+    ...(choice.kind === "audio"
+      ? { audio: file, title, performer: input.performer || undefined }
+      : { video: file, supports_streaming: true, height: choice.height || undefined }),
+  });
+
   try {
-    const message =
-      choice.kind === "audio"
-        ? await api.sendAudio({ ...common, audio: file, title, performer: input.performer || undefined })
-        : await api.sendVideo({
-            ...common,
-            video: file,
-            supports_streaming: true,
-            height: choice.height || undefined,
-          });
+    const message = await callWithThumbnailFallback(method, params);
     return { message, bytes: bytes.length };
   } catch (error) {
     throw translate(error);
+  }
+}
+
+/**
+ * Send with a thumbnail, and retry once without it when Telegram refuses the
+ * image. A bad thumbnail must never cost the user their file.
+ * @param {"sendVideo"|"sendAudio"} method
+ * @param {(withThumbnail: boolean) => Record<string, unknown>} buildParams
+ * @returns {Promise<any>}
+ */
+async function callWithThumbnailFallback(method, buildParams) {
+  const withThumb = method === "sendVideo" || method === "sendAudio";
+  try {
+    return await api[method](buildParams(withThumb));
+  } catch (error) {
+    const description = String(error?.description ?? "").toLowerCase();
+    if (error instanceof BotApiError && error.code === 400 && description.includes("thumb")) {
+      return await api[method](buildParams(false));
+    }
+    throw error;
   }
 }
 

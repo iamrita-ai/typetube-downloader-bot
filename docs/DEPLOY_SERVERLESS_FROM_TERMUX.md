@@ -238,7 +238,26 @@ Test clip
 
 ---
 
-## 9 · Optional: ETA GIFs without hosting a file
+## 9 · Optional: branding (start picture + ETA GIFs)
+
+Serverless cannot host files, but Telegram already stores yours — a `file_id` is
+free and weightless:
+
+```bash
+# 1. send a picture (or GIF) to your bot TWICE:
+#    the second time with the caption   /fileid
+# 2. the bot replies with something like  AgACAgQAAxkBAAI…
+nano tgcloud/lib/config.js
+#    startImageFileId: "AgACAgQAAxkBAAI…"     <- the /start banner
+#    gifDownloadFileId: "CgACAgQAAxkBAAI…"    <- optional ETA animation
+npm run push
+```
+
+A banner ships with the repo: [`assets/start_banner.png`](../assets/start_banner.png).
+If a `file_id` is ever wrong, `/start` falls back to the text menu instead of
+failing — you cannot brick the bot with it.
+
+### ETA GIFs (same mechanism)
 
 Serverless cannot store files, but a GIF that already exists on Telegram is just
 a `file_id`:

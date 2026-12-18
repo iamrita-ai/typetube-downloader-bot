@@ -57,6 +57,15 @@ export const config = {
   /** false = the old forwarder stays off. */
   forwardUpdates: false,
 
+  // --- optional: branding --------------------------------------------------
+  //  Serverless cannot host files, so a picture is referenced by the file_id
+  //  Telegram already has: send the image to your bot with the caption /fileid,
+  //  copy the id here, push. Empty string = text-only /start.
+  startImageFileId: "",
+
+  /** Attach the source thumbnail to delivered videos (falls back if refused). */
+  showThumbnails: true,
+
   // --- optional: ETA GIFs --------------------------------------------------
   //  Serverless cannot host files, but a GIF already on Telegram is just a
   //  file_id — zero bytes for us. Send the GIF to your bot once, read the id
