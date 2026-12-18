@@ -15,6 +15,24 @@ export const config = {
   /** TypeTube API origin. Only change this if you know why. */
   typetubeBase: "https://api.typetube.xyz",
 
+  // --- fallback engines ----------------------------------------------------
+  //  If the primary key is rejected (quota, rotation, outage) the bot walks this
+  //  list instead of failing. Both entries are optional and empty by default:
+  //  nothing extra is needed for the bot to work.
+  //
+  //  A second TypeTube key — same protocol, separate quota:
+  typetubeKeyAlt: "",
+  /** Origin for the second key (leave "" to reuse typetubeBase). */
+  typetubeBaseAlt: "",
+  //
+  //  Any number of extra resolvers that speak the same `GET /resolve?url=` JSON
+  //  (a self-hosted TypeTube instance, a mirror, a friend's API):
+  //    fallbackResolvers: [{ name: "home", base: "https://my.host", key: "..." }],
+  //
+  //  What cannot go here: yt-dlp, ffmpeg, aria2, Pyrogram. Those need a process,
+  //  a filesystem and a subprocess — none of which exist in a V8 isolate.
+  fallbackResolvers: [],
+
   /** Bot username without the @ — shown in /help. */
   botUsername: "your_bot_username",
 
@@ -39,6 +57,23 @@ export const config = {
 
   /** One resolve per user per N seconds (0 disables the throttle). */
   userCooldownS: 5,
+
+  // --- progress honesty ----------------------------------------------------
+  //  A Serverless isolate cannot run a timer, so a watchdog *task* is scheduled
+  //  after the delivery starts. It compares "when did we last hear from the job?"
+  //  (KV heartbeat) with these numbers, and reports a stall instead of leaving
+  //  the user staring at a frozen card.
+  /** Seconds of silence before a normal (streamed) delivery counts as stalled. */
+  stallSeconds: 90,
+
+  /** Seconds of silence allowed while Telegram fetches the URL itself. */
+  urlPatienceSeconds: 180,
+
+  /** How long the watchdog waits between two checks. */
+  watchIntervalS: 45,
+
+  /** Give up watching after this many checks (45 s * 12 = 9 minutes). */
+  watchMaxChecks: 12,
 
   /** Ping the owner instantly on every failed delivery. */
   notifyOwner: true,

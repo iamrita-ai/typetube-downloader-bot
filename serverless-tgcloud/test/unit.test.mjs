@@ -16,7 +16,7 @@ import {
   speed,
 } from "../tgcloud/lib/format.js";
 import { buildChoices, extensionFor, fileName, normalise } from "../tgcloud/lib/media.js";
-import { renderCard, renderQueued, shouldEdit } from "../tgcloud/lib/progress.js";
+import { renderCard, renderQueued, renderStalled, shouldEdit } from "../tgcloud/lib/progress.js";
 
 const MB = 1024 * 1024;
 
@@ -222,7 +222,22 @@ test("renderCard() hides the ETA while the size is unknown", () => {
 test("renderCard() switches to the upload stage", () => {
   const card = renderCard({ title: "clip", stage: "upload", done: MB, total: MB, startedAt: 0, now: 1000 });
   assert.match(card, /Uploading/);
-  assert.doesNotMatch(card, /ETA/);
+  assert.doesNotMatch(card, /Downloading/);
+  // an upload ETA is knowable from the size, so the user gets one instead of a spinner
+  assert.match(card, /ETA/);
+});
+
+test("renderCard() shows elapsed time, so a slow job never looks dead", () => {
+  const card = renderCard({ title: "clip", stage: "download", done: 0, total: 0, startedAt: 0, now: 42000 });
+  assert.match(card, /42s elapsed/);
+  assert.match(card, /calculating/);
+});
+
+test("renderStalled() offers a way forward and blames nobody", () => {
+  const text = renderStalled({ title: "clip", elapsedSeconds: 300 });
+  assert.match(text, /taking too long/);
+  assert.match(text, /Retry/);
+  assert.doesNotMatch(text, /Error|http|typetube/i);
 });
 
 test("shouldEdit() throttles flood-prone edits", () => {

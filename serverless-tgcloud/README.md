@@ -24,7 +24,14 @@ built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 | Files **19–28 MB** | ✅ slower | Streamed through the isolate and uploaded as bytes |
 | Files above **28 MB** | ❌ | Hard ceiling of this runtime — see below |
 | Any 2 GB file | ❌ | Not possible on Serverless by anyone: the public Bot API caps uploads at 50 MB, and 2 GB needs a self-hosted Bot API server on a real machine |
-| Live progress: MB done/total, %, speed, ETA | ✅ | Real byte counters while streaming |
+| Live progress: MB done/total, %, speed, ETA, elapsed | ✅ | Real byte counters while streaming, written into the ETA GIF's caption |
+| A job that dies says so | ✅ | `tasks/watch.js` reads a KV heartbeat and posts "too long" + **🔁 Retry** |
+| 📊 Status button on a running job | ✅ | answers with stage, MB moved and elapsed seconds, instantly |
+| Coloured buttons, disabled buttons | ✅ | Bot API 10.3 `style` (`primary`/`success`/`danger`) + `disabled` |
+| Rich messages: real tables, expandable quotes | ✅ | Bot API 10.1 `sendRichMessage`, with a plain-HTML fallback |
+| Greeting for users invited by the owner | ✅ | Bot API 10.5 `write_access_allowed` via `t.me/botinvite/<bot>` |
+| A second resolve engine when the key dies | ✅ | `typetubeKeyAlt` + `fallbackResolvers` (same `/resolve` protocol) |
+| yt-dlp / ffmpeg / aria2 as a fallback | ❌ | Needs a process and a disk — impossible in a V8 isolate, even as a "fallback" |
 | Rich UI: start picture, inline menu, panels, cancel | ✅ | `startImageFileId` + `h:` callbacks |
 | Video thumbnails + quality picker | ✅ | the source artwork travels with the file |
 | ETA GIF during download and upload | ✅ optional | Uses a `file_id` you upload once (`/gifid`) |
@@ -127,8 +134,17 @@ export const config = {
   maxVideoHeight: 720,
   userCooldownS: 5,
   notifyOwner: true,
-  gifDownloadFileId: "",                    // optional, see below
-  gifUploadFileId: "",
+
+  // fallback engines (both optional, empty by default)
+  typetubeKeyAlt: "",                       // a second key, separate quota
+  typetubeBaseAlt: "",                      // its origin ("" = same as typetubeBase)
+  fallbackResolvers: [],                    // [{name, base, key}] same /resolve JSON
+
+  // progress honesty
+  stallSeconds: 90,                         // silence before "too long" (streamed)
+  urlPatienceSeconds: 180,                  // same, while Telegram fetches the URL
+  watchIntervalS: 45,                       // watchdog cadence
+  watchMaxChecks: 12,                       // stop watching after ~9 minutes
 };
 ```
 
@@ -153,11 +169,29 @@ edit of the same message, so the chat stays clean:
 
 | Surface | What it looks like |
 |---|---|
-| `/start` | banner + "Send me a link…" + buttons **📥 How it works · 📊 Limits · 🆔 My id** (plus **🩺 Diagnostics** for the owner) |
-| link | title, length, platform, format count, then quality buttons in rows of two and **✖ Cancel** |
-| delivery | one card that turns into ⬇️ Downloading → ⬆️ Uploading → the file (with its thumbnail) |
-| `/limits` | the three size bands, with the reason for each |
-| `/diag` | owner only: key present, API reachable, size probe |
+| `/start` | banner + "Send me a link…" + buttons **📥 How it works · 📊 Limits · 📘 About · 🆔 My id** (plus **🩺 Diagnostics** for the owner) |
+| link | the source thumbnail on top, then title, length, platform, format count, then quality buttons in rows of two (video blue, audio green) and a red **✖ Cancel** |
+| delivery | the video's own thumbnail with the progress card as its caption → the ETA GIF *becomes* the card (MB, %, speed, ETA in the GIF caption) → the file |
+| running job | the chosen format is a **disabled** button, next to **📊 Status** and **✖ Cancel** |
+| stalled job | ⌛️ "This is taking too long" on the same message, with **🔁 Retry** (same choice, one tap) |
+| `/limits` | a real table in rich mode, a monospace band table in plain mode |
+| `/diag` | owner only: engine chain, which engine answered, size probe |
+
+### One delivery, start to finish
+
+```
+tap 360p
+  → 📊 status card appears at once (thumbnail, "checking size…", elapsed 0s)
+  → HEAD on the stream → route decided
+  → ETA GIF replaces the card: ⬇️ 43% ▰▰▰▰▱▱▱▱▱▱ 12.4 MB / 28.6 MB · 2.1 MB/s · ETA 8s
+  → ⬆️ Uploading (upload GIF, same live caption)
+  → the video arrives with title, length, platform, quality, source link and its thumbnail
+  → job closed as `done` in KV, watchdog says nothing
+```
+
+If the isolate is killed halfway, no code runs — but the watchdog task was already
+scheduled, and 90 s later it finds `state: running` with a stale heartbeat, edits
+that same card into an honest refusal and attaches **🔁 Retry**.
 
 ### Why YouTube links are *always* streamed
 
@@ -182,6 +216,28 @@ caption `/fileid`, copy the id into `startImageFileId` / `gifDownloadFileId` /
 `gifUploadFileId` — a set `file_id` wins over the URL. A stale or foreign id is
 caught and the bot falls back to the text menu, so the config can never break
 `/start`.
+
+### If the resolve key dies: the engine chain
+
+The bot does not have one engine, it has a list. `lib/typetube.js` walks it in
+order and records what each one said:
+
+1. `typetubeKey` on `typetubeBase` — the default.
+2. `typetubeKeyAlt` on `typetubeBaseAlt` — a second key, separate quota.
+3. Every entry in `fallbackResolvers` — anything that answers the same
+   `GET /resolve?url=…` JSON, including a TypeTube instance you host yourself.
+
+`/diag` prints `engine chain: typetube → typetube-alt` and `resolve: ok (…) via
+typetube-alt`; the owner alert on total failure lists every hop
+(`typetube=UNAUTHORIZED, typetube-alt=OK`). The user only ever sees a calm
+sentence.
+
+What *cannot* be a hop: **yt-dlp, ffmpeg, aria2, Pyrogram**. They are programs —
+they need a process, a filesystem and a subprocess, and a Serverless isolate has
+none of the three. That is not a code gap, so there is nothing to "just add": see
+[`docs/WHY_SERVERLESS_ONLY.md`](../docs/WHY_SERVERLESS_ONLY.md) §6. If you want
+those engines, they already exist in the Python worker (`../app`) — a different
+deployment, not a fallback inside this one.
 
 ### Owner tools
 
@@ -223,5 +279,8 @@ committed, never deployed) and runs `node --test test/`:
 | `file is too big` from Telegram | the source is bigger than its URL cap | lower quality or use audio |
 | `Bad Request: failed to get HTTP URL content` | Telegram tried to fetch an IP-bound link (googlevideo) | fixed: those hosts are always streamed now |
 | YouTube video refused at 28 MB | that is the Serverless ceiling, not a bug | use 🎵 audio, a shorter clip, or the worker |
+| "This is taking too long" but `/diag` is healthy | the source stalled; the watchdog did its job | tap 🔁 Retry, or send the link again |
+| Cards render as plain text | the client or platform has no rich messages yet | nothing to fix: `lib/rich.js` already fell back |
+| Buttons look plain, no colours | older Telegram client | update the app; the layout is unchanged |
 | `does not provide an export named 'FORWARD_TIMEOUT_MS'` | a v1 `lib/forward.js` is still on disk (push parses every file) | `config.js` exports the legacy names now, but delete the file: `rm tgcloud/lib/forward.js` |
 | Nothing happens at all | webhook not synced | `npx tgcloud webhook sync`, then `npx tgcloud webhook` |

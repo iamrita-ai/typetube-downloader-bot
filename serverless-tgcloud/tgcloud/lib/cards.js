@@ -1,8 +1,15 @@
 // Every user-facing text and keyboard in one place, so the voice stays
-// consistent and Section 4 of the test suite can assert on it.
+// consistent and the test suite can assert on it.
+//
+// Two variants of each panel exist on purpose:
+//   * `*Text()`  — classic HTML (parse_mode=HTML), always works
+//   * `*Rich()`  — Bot API 10.x rich-message HTML (real tables, expandable
+//                  quotations, <details>), used when the runtime accepts it
+// lib/rich.js picks automatically and falls back to the classic variant.
 
 import { config } from "./config.js";
 import { duration as fmtDuration, escapeHtml, shorten } from "./format.js";
+import { btn } from "./rich.js";
 
 const RULE = "───────────────";
 
@@ -24,22 +31,72 @@ export function panelButtonData(panel) {
   return `h:${panel}`;
 }
 
-/** The menu under /start. */
+/** The menu under /start. Blue = navigate, green = action, red = destructive. */
 export function mainKeyboard(isOwner = false) {
   const rows = [
     [
-      { text: "📥 How it works", callback_data: panelButtonData(PANELS.help) },
-      { text: "📊 Limits", callback_data: panelButtonData(PANELS.limits) },
+      btn({ text: "📥 How it works", data: panelButtonData(PANELS.help), style: "primary" }),
+      btn({ text: "📊 Limits", data: panelButtonData(PANELS.limits), style: "primary" }),
     ],
-    [{ text: "🆔 My id", callback_data: panelButtonData(PANELS.id) }],
+    [
+      btn({ text: "📘 About", data: panelButtonData(PANELS.about) }),
+      btn({ text: "🆔 My id", data: panelButtonData(PANELS.id) }),
+    ],
   ];
-  if (isOwner) rows.push([{ text: "🩺 Diagnostics", callback_data: panelButtonData(PANELS.diag) }]);
+  if (isOwner) rows.push([btn({ text: "🩺 Diagnostics", data: panelButtonData(PANELS.diag), style: "success" })]);
   return { inline_keyboard: rows };
 }
 
 /**
- * @returns {string} caption used with the start picture
+ * Keyboard while a download is running: the chosen format is a *disabled* button
+ * (it cannot be tapped again), plus Status and Cancel.
+ * @param {string} jobId
+ * @param {string} label chosen format, e.g. "🎬 360p"
+ * @returns {{inline_keyboard: any[][]}}
  */
+export function workingKeyboard(jobId, label) {
+  return {
+    inline_keyboard: [
+      [btn({ text: `⏳ ${label}`.trim(), disabled: true })],
+      [
+        btn({ text: "📊 Status", data: `s:${jobId}`, style: "primary" }),
+        btn({ text: "✖ Cancel", data: panelButtonData(PANELS.cancel), style: "danger" }),
+      ],
+    ],
+  };
+}
+
+/**
+ * Keyboard shown when a job stalled: one obvious way forward.
+ * @param {string} selectionId
+ * @param {number} index
+ * @returns {{inline_keyboard: any[][]}}
+ */
+export function retryKeyboard(selectionId, index) {
+  const rows = [];
+  if (selectionId) {
+    rows.push([btn({ text: "🔁 Retry", data: `q:${selectionId}:${index}`, style: "success" })]);
+  }
+  rows.push([btn({ text: "✖ Close", data: panelButtonData(PANELS.cancel), style: "danger" })]);
+  return { inline_keyboard: rows };
+}
+
+/**
+ * Informational keyboard: no action to retry, just the numbers and a way out.
+ * @returns {{inline_keyboard: any[][]}}
+ */
+export function infoKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        btn({ text: "📊 Limits", data: panelButtonData(PANELS.limits), style: "primary" }),
+        btn({ text: "✖ Close", data: panelButtonData(PANELS.cancel), style: "danger" }),
+      ],
+    ],
+  };
+}
+
+/** @returns {string} caption used with the start picture */
 export function welcomeText() {
   return [
     "<b>TypeTube Downloader</b>",
@@ -51,6 +108,20 @@ export function welcomeText() {
     "",
     "Tap a button below to get started.",
   ].join("\n");
+}
+
+/** Rich-message variant of the welcome card. */
+export function welcomeRich() {
+  return [
+    "<h2>TypeTube Downloader</h2>",
+    "<p><i>video &amp; audio, straight into the chat</i></p>",
+    "<hr/>",
+    "<p>Send me a link from <b>YouTube</b>, <b>Instagram</b>, <b>TikTok</b>, <b>X</b>, " +
+      "<b>SoundCloud</b>, <b>Spotify</b>, <b>JioSaavn</b>, <b>Facebook</b> and 10+ more.</p>",
+    "<blockquote>I list only the formats the source really has — nothing is invented. " +
+      "Tap one and the file arrives with a live card: MB done / total, speed and ETA.</blockquote>",
+    "<p>Pick a button below to get started.</p>",
+  ].join("");
 }
 
 /** @returns {string} */
@@ -69,8 +140,30 @@ export function helpText() {
     "/id — your Telegram id",
     "/about — what this bot is",
     "",
-    "<blockquote>Tip: a quality button only appears when the source really has it — nothing is invented.</blockquote>",
+    "<blockquote>Tip: long files are the slow ones. The card keeps counting seconds and MB, and if nothing moves for a while it says so and offers Retry — you never wait on a message that quietly died.</blockquote>",
   ].join("\n");
+}
+
+/** Rich variant of /help. */
+export function helpRich() {
+  return [
+    "<h2>How it works</h2>",
+    "<ol><li>Send a link — one link at a time.</li>",
+    "<li>Pick a format: 🎬 video quality or 🎵 audio.</li>",
+    "<li>Watch the card — it updates itself while the file moves.</li></ol>",
+    "<h3>Commands</h3>",
+    "<table striped compact>",
+    "<tr><th>command</th><th>what it does</th></tr>",
+    "<tr><td>/start</td><td>menu</td></tr>",
+    "<tr><td>/limits</td><td>size ceilings</td></tr>",
+    "<tr><td>/id</td><td>your Telegram id</td></tr>",
+    "<tr><td>/about</td><td>what this bot is</td></tr>",
+    "</table>",
+    "<blockquote expandable>A quality button only appears when the source really has that quality. " +
+      "Long files are the slow ones: the card counts elapsed seconds and MB, and if nothing moves " +
+      "for a while it says so and offers <b>Retry</b> — you never wait on a message that quietly died." +
+      "<cite>nothing here is invented</cite></blockquote>",
+  ].join("");
 }
 
 /** @returns {string} */
@@ -92,6 +185,25 @@ export function limitsText() {
     "<blockquote>Telegram fetches links up to 20 MB itself; a serverless runtime can move about 28 MB per file.",
     "🎵 Audio is far smaller than video — a long track usually fits.</blockquote>",
   ].join("\n");
+}
+
+/** Rich variant of /limits — a real table, which is what rich messages are for. */
+export function limitsRich() {
+  const fast = config.urlDeliveryMaxMb;
+  const max = config.bufferMaxMb;
+  return [
+    "<h2>Delivery limits</h2>",
+    "<table bordered striped compact>",
+    "<caption>what actually arrives</caption>",
+    "<tr><th>size</th><th>route</th><th>speed</th></tr>",
+    `<tr><td>≤ ${fast} MB</td><td>Telegram fetches the link</td><td>instant</td></tr>`,
+    `<tr><td>${fast}–${max} MB</td><td>streamed through the bot</td><td>slower</td></tr>`,
+    `<tr><td>&gt; ${max} MB</td><td>refused, with the number</td><td>—</td></tr>`,
+    "</table>",
+    "<blockquote expandable>Telegram itself fetches links up to 20 MB. A serverless runtime can move " +
+      "about 28 MB per file, and audio is far smaller than video, so a long track usually fits." +
+      "<cite>hard platform ceilings, not settings</cite></blockquote>",
+  ].join("");
 }
 
 /**
@@ -121,6 +233,19 @@ export function aboutText() {
   ].join("\n");
 }
 
+/** Rich variant of /about. */
+export function aboutRich() {
+  return [
+    "<h2>About</h2>",
+    "<p>A downloader that runs entirely on Telegram's serverless platform: no VPS, no queue, no worker.</p>",
+    "<details open><summary>Why some links are refused</summary>",
+    "<p>The free hosting mode moves at most ~28 MB per file, and Telegram's own fetchers cannot " +
+      "reach IP-bound media hosts at all — those files are streamed instead, and refused honestly " +
+      "when they are too big.</p></details>",
+    "<footer><i>Please respect creators' rights and local law.</i></footer>",
+  ].join("");
+}
+
 /**
  * The card shown after a link is resolved.
  * @param {{title: string, duration: number, platform: string, thumbnail?: string}} media
@@ -138,19 +263,47 @@ export function resolveText(media, options = {}) {
 }
 
 /**
+ * Rich variant of the resolve card. The thumbnail is the first block, so it sits
+ * on top of the card instead of hanging off the side as a link preview.
+ * @param {{title: string, duration: number, platform: string, thumbnail?: string}} media
+ * @param {{count: number}} options
+ * @returns {string}
+ */
+export function resolveRich(media, options = {}) {
+  const meta = [
+    media.duration ? fmtDuration(media.duration) : "live / unknown length",
+    escapeHtml(media.platform),
+  ].join(" · ");
+  const blocks = [];
+  const thumb = String(media.thumbnail ?? "");
+  if (thumb.startsWith("http")) {
+    blocks.push(
+      `<figure><img src="${escapeHtml(thumb)}"/><figcaption>${escapeHtml(shorten(media.title, 90))}</figcaption></figure>`,
+    );
+  }
+  blocks.push(`<h3>${escapeHtml(shorten(media.title, 90))}</h3>`);
+  blocks.push(`<p>🎞 ${meta}${options.count ? ` · 🎚 ${options.count} formats` : ""}</p>`);
+  blocks.push("<blockquote>Pick a format below — I only list what the source really has.</blockquote>");
+  return blocks.join("");
+}
+
+/**
  * Keyboard of formats for one resolved link.
  * @param {string} selectionId
  * @param {Array<{index: number, kind: "video"|"audio", label: string}>} choices
- * @returns {{inline_keyboard: Array<Array<{text: string, callback_data: string}>>}}
+ * @returns {{inline_keyboard: any[][]}}
  */
 export function choicesKeyboard(selectionId, choices) {
-  const buttons = choices.map((choice) => ({
-    text: choice.label,
-    callback_data: `q:${selectionId}:${choice.index}`,
-  }));
+  const buttons = choices.map((choice) =>
+    btn({
+      text: choice.label,
+      data: `q:${selectionId}:${choice.index}`,
+      style: choice.kind === "audio" ? "success" : "primary",
+    }),
+  );
   const rows = [];
   for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
-  rows.push([{ text: "✖ Cancel", callback_data: panelButtonData(PANELS.cancel) }]);
+  rows.push([btn({ text: "✖ Cancel", data: panelButtonData(PANELS.cancel), style: "danger" })]);
   return { inline_keyboard: rows };
 }
 
@@ -176,3 +329,23 @@ export function panelText(panel, ctx = {}) {
       return null;
   }
 }
+
+/**
+ * Rich-message HTML by panel id; `null` when the panel has no rich variant.
+ * @param {string} panel
+ * @returns {string|null}
+ */
+export function panelRich(panel) {
+  switch (panel) {
+    case PANELS.help:
+      return helpRich();
+    case PANELS.limits:
+      return limitsRich();
+    case PANELS.about:
+      return aboutRich();
+    default:
+      return null;
+  }
+}
+
+export const _internals = { RULE };

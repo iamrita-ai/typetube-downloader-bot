@@ -6,6 +6,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased] — Telegram Serverless only (v2)
 
+### Added (a download can no longer fail silently)
+
+- **`lib/jobs.js` + `tasks/watch.js` — a watchdog for long downloads.** The
+  delivery writes a KV heartbeat on every progress tick; a watchdog task reads it
+  later and can tell three cases apart: still moving (stay silent, check again),
+  finished (the file already spoke), stalled (edit the same card into
+  "⌛️ This is taking too long" with a **🔁 Retry** button that re-runs the exact
+  same choice). Tunables: `stallSeconds` (90), `urlPatienceSeconds` (180),
+  `watchIntervalS` (45), `watchMaxChecks` (12).
+- **Live progress in the ETA GIF's caption.** The download/upload animation is
+  now the progress card itself — `editMessageCaption` keeps MB, %, speed and ETA
+  moving inside it, and the previous text/photo card is deleted so the GIF *is*
+  the card. Delivered videos carry `show_caption_above_media: true`, so the
+  title/quality line sits above the media and the thumbnail is the first thing
+  visible.
+- **📊 Status button** (`s:<jobId>`) on the running card: answers the tap with
+  `⏳ downloading · 3.0 MB / 9.0 MB · 42s elapsed` without touching a message.
+- **Rich messages** (Bot API 10.1+ `sendRichMessage`) for `/start`, `/help`,
+  `/limits`, `/about` and the resolve card: real `<table>`, expandable
+  `<blockquote>`, `<details>`, `<hr>`, and the source thumbnail as a `<figure>`
+  block on top of the card. `lib/rich.js` falls back to plain `parse_mode=HTML`
+  the moment the runtime refuses one, so an old platform costs nothing.
+- **Coloured + disabled buttons** (Bot API 10.3+): `style: "primary"` for video,
+  `"success"` for audio and the Retry button, `"danger"` for Cancel; the chosen
+  format on a running job is a `disabled` button so it cannot be tapped twice.
+- **`write_access_allowed` greeting** (Bot API 10.5): when the owner invites
+  people with `https://t.me/botinvite/<bot>`, the bot greets each of them
+  immediately and adds them to the broadcast audience.
+- **Engine fallback chain** in `lib/typetube.js`: primary key → `typetubeKeyAlt`
+  (with `typetubeBaseAlt`) → any number of `fallbackResolvers`
+  (`[{name, base, key}]`) that speak the same `GET /resolve?url=` JSON. Each
+  attempt is recorded, `/diag` shows `engine chain: …` and `via <engine>`, and
+  the owner alert lists `typetube=UNAUTHORIZED, typetube-alt=OK`.
+- `lib/surface.js` — the progress message abstraction (photo → GIF → text), so
+  delivery never depends on cosmetics working.
+- 64 checks (was 54), including the watchdog, the GIF caption, the rich-message
+  fallback, styled/disabled buttons, the invite greeting and the engine chain.
+
+### Fixed (progress used to lie by omission)
+
+- The queued "Preparing…" card is replaced by a real card that counts elapsed
+  seconds, so a slow source never looks like a dead bot.
+- `/limits`, `/help` and `/about` no longer depend on emoji-heavy ASCII art: the
+  numbers are a `<pre>` band table in plain mode and a `<table>` in rich mode.
+
 ### Added
 
 - **`serverless-tgcloud/` is now the whole bot**, not a front door: it resolves
@@ -17,7 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   `retry_after`.
 - KV-backed selections (`lib/state.js`) with a 1 h TTL and an atomic per-user
   throttle, plus optional ETA GIFs by `file_id` (`/gifid`).
-- `npm test` in `serverless-tgcloud/` — 40 checks (unit + end-to-end flow) against
+- `npm test` in `serverless-tgcloud/` — 64 checks (unit + end-to-end flow) against
   a stub `sdk`, no network needed.
 - `docs/WHY_SERVERLESS_ONLY.md` — the measured limits behind the 19 MB / 28 MB
   ceilings, the three deployment shapes, and what changed after the earlier

@@ -1,15 +1,17 @@
 // Button taps.
-//   q:<selection>:<index>  a format was chosen -> queue the delivery task
+//   q:<selection>:<index>  a format was chosen  -> queue the delivery task
+//   s:<jobId>              the Status button     -> answer with live numbers
 //   h:<panel>              a menu panel (help / limits / id / about / diag / cancel)
-// Both answer instantly; the download itself runs in tasks/deliver.js.
+// Every branch answers instantly; the download itself runs in tasks/deliver.js.
 
 import { api, tasks } from "sdk";
 import { config } from "../lib/config.js";
-import { PANELS, mainKeyboard, panelText } from "../lib/cards.js";
+import { PANELS, mainKeyboard, panelRich, panelText } from "../lib/cards.js";
+import { describeJob, readJob } from "../lib/jobs.js";
 import { alertOwner, isOwner } from "../lib/owner.js";
 import { escapeHtml, shorten } from "../lib/format.js";
+import { dropKeyboard, editRich } from "../lib/rich.js";
 import { loadSelection } from "../lib/state.js";
-import { renderQueued } from "../lib/progress.js";
 import { selfCheck } from "../lib/typetube.js";
 
 export default async function handler(callbackQuery, ctx) {
@@ -18,6 +20,9 @@ export default async function handler(callbackQuery, ctx) {
 
   if (prefix === "q" && first && second !== undefined) {
     return chooseFormat(callbackQuery, first, Number(second));
+  }
+  if (prefix === "s" && first) {
+    return reportStatus(callbackQuery, first);
   }
   if (prefix === "h" && first) {
     return openPanel(callbackQuery, first);
@@ -47,33 +52,27 @@ async function chooseFormat(callbackQuery, selectionId, index) {
   }
 
   const chatId = selection.chatId ?? callbackQuery?.message?.chat?.id;
-  const messageId = callbackQuery?.message?.message_id ?? null;
+  const cardId = callbackQuery?.message?.message_id ?? null;
 
-  await answer(callbackQuery?.id, "Queued ✔️");
+  await answer(callbackQuery?.id, `Queued ✔️ ${choice.label ?? ""}`.trim());
 
-  if (messageId) {
-    await api
-      .editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: renderQueued({ title: selection.title, kind: choice.kind, size: null, etaSeconds: 0 }),
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-        reply_markup: { inline_keyboard: [] },
-      })
-      .catch(() => {});
-  }
+  // The old format buttons would start a second delivery — take them away. The
+  // progress card itself is opened by the task, one message later, so what the
+  // user waits on is always the *live* card and never a stale one.
+  await dropKeyboard(chatId, cardId);
 
   try {
     await tasks.enqueue("deliver", {
       chatId,
-      messageId,
+      messageId: cardId,
       userId: selection.userId ?? callbackQuery?.from?.id ?? null,
       title: selection.title,
       duration: selection.duration ?? 0,
       platform: selection.platform ?? "",
       thumbnail: selection.thumbnail ?? "",
       sourceUrl: selection.url ?? "",
+      selectionId,
+      index,
       choice: {
         kind: choice.kind,
         label: choice.label ?? "",
@@ -84,6 +83,8 @@ async function chooseFormat(callbackQuery, selectionId, index) {
       },
       limits: { urlMaxMb: config.urlDeliveryMaxMb, bufferMaxMb: config.bufferMaxMb },
       attempt: 0,
+      jobId: null,
+      watched: false,
     });
     return { queued: true, kind: choice.kind };
   } catch (error) {
@@ -98,6 +99,21 @@ async function chooseFormat(callbackQuery, selectionId, index) {
     }
     return { queued: false, error: String(error?.message ?? error) };
   }
+}
+
+/**
+ * The 📊 Status button: an instant, truthful snapshot — no message churn.
+ * @param {any} callbackQuery
+ * @param {string} jobId
+ */
+async function reportStatus(callbackQuery, jobId) {
+  const job = await readJob(jobId);
+  if (!job) {
+    await answer(callbackQuery?.id, "That download is no longer tracked.");
+    return { handled: "unknown-job" };
+  }
+  await answer(callbackQuery?.id, describeJob(job));
+  return { handled: "status", state: job.state };
 }
 
 /**
@@ -135,19 +151,25 @@ async function openPanel(callbackQuery, panel) {
     return { handled: "unknown-panel" };
   }
   await answer(callbackQuery?.id, "");
-  await editPanel(chatId, messageId, text, isOwner(userId));
+  await editPanel(chatId, messageId, text, isOwner(userId), panelRich(panel));
   return { handled: panel };
 }
 
 /**
  * @param {number} chatId
  * @param {number} messageId
- * @param {string} text
+ * @param {string} text plain HTML
  * @param {boolean} owner
+ * @param {string|null} [html] rich-message HTML
  * @returns {Promise<void>}
  */
-async function editPanel(chatId, messageId, text, owner) {
+async function editPanel(chatId, messageId, text, owner, html = null) {
   if (!chatId || !messageId) return;
+  if (html) {
+    const rich = await editRich({ chatId, messageId, html, fallbackText: text, markup: mainKeyboard(owner) });
+    if (rich) return;
+    return;
+  }
   try {
     await api.editMessageText({
       chat_id: chatId,

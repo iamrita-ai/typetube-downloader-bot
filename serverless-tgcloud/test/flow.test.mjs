@@ -57,10 +57,31 @@ function setup({ size = 5 * MB, body = RESOLVE, status = 200 } = {}) {
 /** Resolve a link and return the stored selection id. */
 async function resolveLink() {
   await messageHandler({ ...MESSAGE }, { update: { message: MESSAGE } });
-  const card = calls("sendMessage").find((call) => call.params.reply_markup);
+  // prefer a classic card when the rich route was refused, otherwise the rich one
+  const plainCards = calls("sendMessage").filter((call) => call.params.reply_markup);
+  const richCards = calls("sendRichMessage").filter((call) => call.params.reply_markup);
+  const card = plainCards.length ? plainCards.at(-1) : richCards.at(-1);
   const data = card.params.reply_markup.inline_keyboard[0][0].callback_data;
   const [, selectionId] = data.split(":");
   return { selectionId, card };
+}
+
+/** The HTML a card carries, whether it went out as a rich message or as text. */
+function cardHtml(call) {
+  return call?.params?.rich_message?.html ?? call?.params?.caption ?? call?.params?.text ?? "";
+}
+
+/** Every card text the surface produced, in the order the calls happened. */
+function cardTexts() {
+  return stub.world.calls
+    .filter((call) => call.params?.chat_id !== config.ownerId) // owner alerts are not cards
+    .map((call) => call.params?.caption ?? call.params?.text ?? call.params?.rich_message?.html)
+    .filter((text) => typeof text === "string");
+}
+
+/** The last card text the surface produced. */
+function lastCardText() {
+  return cardTexts().at(-1) ?? "";
 }
 
 /** Tap the first button and run the queued task, as the platform would. */
@@ -83,8 +104,7 @@ test("a link produces a resolve card with format buttons", async () => {
   setup();
   const { card } = await resolveLink();
 
-  assert.match(card.params.text, /Test &lt;Clip&gt;/);
-  assert.equal(card.params.parse_mode, "HTML");
+  assert.match(cardHtml(card), /Test &lt;Clip&gt;/);
   const buttons = card.params.reply_markup.inline_keyboard.flat();
   assert.deepEqual(
     buttons.map((button) => button.text),
@@ -132,7 +152,7 @@ test("a link without streams is refused politely", async () => {
   assert.ok(texts.some((text) => /No downloadable stream/.test(text)));
 });
 
-test("the tap answers instantly, edits the card and queues a background task", async () => {
+test("the tap answers instantly, clears the buttons and queues a background task", async () => {
   setup();
   const { selectionId } = await resolveLink();
   await callbackHandler(
@@ -142,9 +162,8 @@ test("the tap answers instantly, edits the card and queues a background task", a
 
   assert.equal(calls("answerCallbackQuery").length, 1);
   assert.match(lastCall("answerCallbackQuery").text, /Queued/);
-  const edited = lastCall("editMessageText");
-  assert.match(edited.text, /Preparing video/);
-  assert.deepEqual(edited.reply_markup, { inline_keyboard: [] });
+  // the stale format buttons are removed so the same file cannot be queued twice
+  assert.deepEqual(lastCall("editMessageReplyMarkup").reply_markup, { inline_keyboard: [] });
 
   const queued = stub.world.tasks.at(-1);
   assert.equal(queued.name, "deliver");
@@ -152,6 +171,8 @@ test("the tap answers instantly, edits the card and queues a background task", a
   assert.equal(queued.input.messageId, 999);
   assert.equal(queued.input.choice.kind, "video");
   assert.equal(queued.input.choice.url, VIDEO);
+  assert.ok(queued.input.selectionId, "the selection id travels with the job, so Retry works");
+  assert.equal(queued.input.index, 0);
 });
 
 test("an expired button is reported, not silently ignored", async () => {
@@ -189,9 +210,10 @@ test("mid-sized files are streamed through the isolate and uploaded", async () =
 
   const sent = lastCall("sendVideo");
   assert.ok(sent.video && typeof sent.video === "object", "the file is uploaded, not linked");
+  assert.ok(cardTexts().some((text) => /Downloading/.test(text)), "the user sees a live download card");
   assert.ok(
-    calls("editMessageText").some((call) => /Downloading/.test(call.params.text)),
-    "the user sees a live download card",
+    calls("editMessageCaption").length > 0,
+    "progress is written to the photo/GIF caption, not a second message",
   );
 });
 
@@ -200,7 +222,7 @@ test("files above the ceiling are refused with numbers, not stack traces", async
   await tapAndDeliver(0);
 
   assert.equal(calls("sendVideo").length, 0);
-  const refusal = calls("editMessageText").at(-1).params.text;
+  const refusal = lastCardText();
   assert.match(refusal, /40\.0 MB/);
   assert.match(refusal, /28 MB limit/);
   assert.doesNotMatch(refusal, /http|stack|Error/);
@@ -264,7 +286,7 @@ test("a failed delivery tells the user to retry and keeps internals private", as
   };
   await tapAndDeliver(0);
 
-  const text = calls("editMessageText").at(-1).params.text;
+  const text = lastCardText();
   assert.match(text, /could not be delivered/);
   assert.doesNotMatch(text, /bot api|http|typetube/i);
 
@@ -293,8 +315,11 @@ test("static commands never call the network", async () => {
   assert.ok(startPhoto, "/start uses the configured picture");
   assert.match(startPhoto.params.photo, /^https:\/\//);
   assert.ok(startPhoto.params.reply_markup.inline_keyboard.length >= 2, "/start shows a menu");
-  assert.equal(calls("sendMessage").length, 3, "/help, /limits, /id");
-  assert.match(calls("sendMessage")[1].params.text, /28 MB/, "/limits states the ceiling");
+  assert.equal(calls("sendMessage").length, 1, "only /id is a plain message");
+  const rich = calls("sendRichMessage").map((call) => call.params.rich_message.html);
+  assert.equal(rich.length, 2, "/help and /limits are rich messages");
+  assert.ok(rich.some((html) => /28 MB/.test(html)), "/limits states the ceiling");
+  assert.ok(rich.some((html) => /<table/.test(html)), "/limits uses a real table");
 });
 
 test("buildCaption() escapes the title and adds duration + platform", () => {
@@ -316,7 +341,7 @@ test("resolve works when the runtime has no AbortSignal (the isolate has none)",
   try {
     const { selectionId } = await resolveLink();
     assert.ok(selectionId, "a link still resolves without AbortSignal");
-    assert.equal(stub.world.calls.filter((c) => c.method === "sendMessage").length >= 2, true);
+    assert.ok(calls("sendRichMessage").length >= 1 || calls("sendMessage").length >= 1);
   } finally {
     globalThis.AbortSignal = saved;
   }
@@ -327,6 +352,7 @@ test("videos are sent with the source thumbnail", async () => {
   await tapAndDeliver(0);
   const sent = lastCall("sendVideo");
   assert.equal(sent.thumbnail, "https://img.test/t.jpg");
+  assert.equal(sent.show_caption_above_media, true, "the caption sits above the media");
 });
 
 test("a rejected thumbnail is dropped instead of losing the file", async () => {
@@ -358,9 +384,13 @@ test("/start uses the configured picture and falls back to text when it fails", 
   assert.ok(photo.params.reply_markup.inline_keyboard.length >= 2);
 
   stub.world.config.botApiError = { method: "sendPhoto", code: 400, description: "Bad Request: wrong file_id" };
-  const before = calls("sendMessage").length;
+  const before = calls("sendRichMessage").length + calls("sendMessage").length;
   await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text: "/start" }, {});
-  assert.equal(calls("sendMessage").length, before + 1, "a stale picture must not cost the menu");
+  assert.equal(
+    calls("sendRichMessage").length + calls("sendMessage").length,
+    before + 1,
+    "a stale picture must not cost the menu",
+  );
   config.startImageFileId = "";
 });
 
@@ -372,7 +402,7 @@ test("menu panels are edited in place, and diagnostics are owner-only", async ()
     { id: "cb", data: "h:help", from: { id: 7 }, message: { message_id: 5, chat: { id: 42 } } },
     {},
   );
-  assert.match(lastCall("editMessageText").text, /How it works/);
+  assert.match(lastCall("editMessageText").text ?? lastCall("editMessageText").rich_message.html, /How it works/);
 
   await callbackHandler(
     { id: "cb2", data: "h:diag", from: { id: 99 }, message: { message_id: 5, chat: { id: 42 } } },
@@ -486,4 +516,176 @@ test("/syncmenu publishes public and owner command lists", async () => {
   assert.equal(published[1].params.scope.chat_id, 7);
   assert.ok(published[1].params.commands.some((c) => c.command === "broadcast"));
   assert.match(lastCall("sendMessage").text, /Menu published/);
+});
+
+// ---------------------------------------------------------------------------
+// Bot API 10.x surface: styled buttons, rich messages, live GIF caption,
+// a watchdog that never leaves the user guessing, and a fallback engine chain.
+// ---------------------------------------------------------------------------
+
+test("format buttons are colour-coded and the running job cannot be re-tapped", async () => {
+  const { choicesKeyboard, workingKeyboard, mainKeyboard } = await import("../tgcloud/lib/cards.js");
+
+  const formats = choicesKeyboard("sel9", [
+    { index: 0, kind: "video", label: "🎬 360p" },
+    { index: 1, kind: "audio", label: "🎵 128 kbps" },
+  ]).inline_keyboard;
+  assert.equal(formats[0][0].style, "primary", "video = blue");
+  assert.equal(formats[0][1].style, "success", "audio = green");
+  assert.equal(formats[1][0].style, "danger", "cancel = red");
+
+  const working = workingKeyboard("j1", "🎬 360p").inline_keyboard;
+  assert.ok(working[0][0].disabled !== undefined, "the chosen format is a disabled button");
+  assert.equal(working[0][0].callback_data, undefined, "a disabled button carries no action");
+  assert.equal(working[1][0].callback_data, "s:j1", "the status button asks the job, not the moon");
+  assert.equal(working[1][1].style, "danger");
+
+  assert.ok(mainKeyboard(true).inline_keyboard.flat().some((button) => button.style === "success"));
+});
+
+test("a runtime without rich messages still gets the same card, in plain HTML", async () => {
+  setup();
+  stub.world.config.richFails = true;
+
+  const { card } = await resolveLink();
+  assert.equal(calls("sendRichMessage").length, 1, "the rich route was attempted first");
+  assert.ok(card, "the card arrived anyway");
+  assert.equal(card.params.parse_mode, "HTML");
+  assert.match(card.params.text, /Pick a format/);
+  assert.ok(card.params.reply_markup.inline_keyboard.length >= 2);
+});
+
+test("the ETA GIF carries the live card in its caption and replaces the photo card", async () => {
+  setup({ size: 5 * MB });
+  await tapAndDeliver(0);
+
+  const gif = lastCall("sendAnimation");
+  assert.ok(gif, "the download animation was sent");
+  assert.match(gif.animation, /^https:\/\//, "the default GIF URL needs no file_id");
+  assert.match(gif.caption, /Downloading/);
+  assert.match(gif.caption, /ETA/);
+  assert.equal(gif.show_caption_above_media, true, "the caption sits above the GIF");
+  assert.ok(gif.reply_markup.inline_keyboard.flat().some((button) => button.callback_data?.startsWith("s:")));
+
+  // the thumbnail card that came before it is deleted, so the GIF *is* the card
+  const photo = calls("sendPhoto").at(-1);
+  assert.ok(photo, "the progress card started as the video thumbnail");
+  assert.equal(photo.params.show_caption_above_media, true);
+  const deleted = calls("deleteMessage").map((call) => call.params.message_id);
+  assert.ok(deleted.length >= 1, "the previous card is removed when the GIF takes over");
+});
+
+test("the watchdog stays silent while the job beats, and speaks when it stops", async () => {
+  const { startJob, readJob } = await import("../tgcloud/lib/jobs.js");
+  const watch = (await import("../tgcloud/tasks/watch.js")).default;
+
+  setup();
+  const jobId = await startJob({
+    chatId: 42,
+    title: "long clip",
+    selectionId: "selWatch",
+    index: 1,
+    surface: { kind: "text", messageId: 77 },
+  });
+
+  // fresh heartbeat -> nothing is said, another check is scheduled
+  const before = calls("sendMessage").length;
+  await watch({ jobId, checks: 0 });
+  assert.equal(calls("sendMessage").length, before, "no message while the job is alive");
+  assert.equal(stub.world.tasks.at(-1).name, "watch", "the watchdog re-schedules itself");
+
+  // now pretend the isolate died 10 minutes ago
+  const stale = await readJob(jobId);
+  await stub.kv.set(`job:${jobId}`, { ...stale, heartbeatAt: Date.now() - 600_000 });
+  await watch({ jobId, checks: 3 });
+
+  const card = lastCall("editMessageText");
+  assert.match(card.text, /taking too long/);
+  assert.equal(card.message_id, 77, "the same card the user is staring at is edited");
+  const buttons = card.reply_markup.inline_keyboard.flat();
+  assert.equal(buttons[0].callback_data, "q:selWatch:1", "Retry re-runs the exact same choice");
+  assert.equal(buttons[0].style, "success");
+  assert.equal((await readJob(jobId)).state, "stalled", "the job is closed as stalled, not left running");
+
+  // and a silent watchdog run on a finished job says nothing at all
+  await stub.kv.set(`job:${jobId}`, { ...stale, state: "done" });
+  const messagesBefore = calls("sendMessage").length;
+  await watch({ jobId, checks: 9 });
+  assert.equal(calls("sendMessage").length, messagesBefore);
+});
+
+test("the Status button answers with real numbers, instantly", async () => {
+  const { startJob } = await import("../tgcloud/lib/jobs.js");
+  setup();
+  const jobId = await startJob({ chatId: 42, title: "clip", stage: "download", done: 3 * MB, total: 9 * MB });
+
+  await callbackHandler(
+    { id: "cb", data: `s:${jobId}`, from: { id: 7 }, message: { message_id: 1, chat: { id: 42 } } },
+    {},
+  );
+  const answerText = lastCall("answerCallbackQuery").text;
+  assert.match(answerText, /downloading/);
+  assert.match(answerText, /3\.0 MB \/ 9\.0 MB/);
+  assert.equal(calls("sendMessage").length + calls("editMessageText").length, 0, "no message churn");
+});
+
+test("an invited user is greeted through write_access_allowed", async () => {
+  setup();
+  const { loadAudience } = await import("../tgcloud/lib/audience.js");
+
+  await messageHandler(
+    { chat: { id: 42 }, from: { id: 909 }, write_access_allowed: { inviter: { id: 7 } } },
+    { update: {} },
+  );
+
+  assert.ok(calls("sendPhoto").at(-1), "the welcome picture is sent without them typing anything");
+  assert.deepEqual(await loadAudience(), [909], "an invited user is remembered for broadcasts");
+});
+
+test("the engine chain falls through a dead key to the next resolver", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  const { resolveMedia, resolverChain, selfCheck } = await import("../tgcloud/lib/typetube.js");
+
+  stub.reset({
+    resolveByHost: {
+      "api.typetube.xyz": { status: 401 },
+      "alt.test": { body: RESOLVE },
+    },
+  });
+  config.typetubeKeyAlt = "tt_alt_key_local";
+  config.typetubeBaseAlt = "https://alt.test";
+  try {
+    assert.deepEqual(
+      resolverChain().map((engine) => engine.name),
+      ["typetube", "typetube-alt"],
+    );
+    const result = await resolveMedia("https://www.youtube.com/watch?v=abc");
+    assert.equal(result.ok, true, "the second engine answered");
+    assert.equal(result.engine, "typetube-alt");
+    assert.deepEqual(
+      result.tried.map((step) => `${step.engine}=${step.code}`),
+      ["typetube=UNAUTHORIZED", "typetube-alt=OK"],
+    );
+    assert.match(await selfCheck("https://www.youtube.com/watch?v=abc"), /via typetube-alt/);
+  } finally {
+    config.typetubeKeyAlt = "";
+    config.typetubeBaseAlt = "";
+  }
+});
+
+test("with every engine dead the user gets a plain answer and the owner gets the chain", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  stub.reset({ resolveByHost: { "api.typetube.xyz": { status: 401 } } });
+  config.typetubeKeyAlt = "tt_alt_key_local";
+  config.typetubeBaseAlt = "https://api.typetube.xyz";
+  try {
+    await messageHandler({ ...MESSAGE }, { update: { message: MESSAGE } });
+    const owner = calls("sendMessage").find((call) => call.params.chat_id === config.ownerId);
+    assert.ok(owner, "the owner is told");
+    assert.match(owner.params.text, /typetube=UNAUTHORIZED/);
+    assert.match(owner.params.text, /typetube-alt=UNAUTHORIZED/);
+  } finally {
+    config.typetubeKeyAlt = "";
+    config.typetubeBaseAlt = "";
+  }
 });

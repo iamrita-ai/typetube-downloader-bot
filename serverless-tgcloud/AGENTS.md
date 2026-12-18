@@ -20,16 +20,24 @@ no VPS and no npm at runtime.
 ## What the bot does
 
 ```
-handlers/message.js      commands + resolve a link with TypeTube REST -> buttons
+handlers/message.js         commands, invite greeting, resolve -> buttons
 handlers/callback_query.js  answer the tap instantly, enqueue tasks/deliver
-tasks/deliver.js         probe size -> route (URL / stream / refuse) -> deliver
-lib/typetube.js          REST client: /resolve, size probe, /diag self-check
-lib/media.js             streams -> button choices, filenames
-lib/delivery.js          pure routing decision + user-facing refusal text
-lib/send.js              sendVideo/sendAudio by URL or by InputFile bytes
-lib/progress.js          one edited progress card (MB, %, speed, ETA)
-lib/state.js             kv selections + atomic per-user throttle
-lib/owner.js             owner-only alerts
+tasks/deliver.js            probe size -> route (URL / stream / refuse) -> deliver
+tasks/watch.js              watchdog: is the job alive, done, or stalled?
+tasks/broadcast.js          paged broadcast to everyone who pressed /start
+lib/typetube.js             engine chain: /resolve, size probe, /diag self-check
+lib/media.js                streams -> button choices, filenames
+lib/delivery.js             pure routing decision + user-facing refusal text
+lib/send.js                 sendVideo/sendAudio by URL or by InputFile bytes
+lib/surface.js              the progress message (photo -> GIF -> text)
+lib/progress.js             the card itself (MB, %, speed, ETA, elapsed)
+lib/jobs.js                 KV heartbeat/state per download (job:<id>)
+lib/rich.js                 rich messages + styled/disabled buttons (+fallbacks)
+lib/cards.js                every user-facing string and keyboard
+lib/state.js                kv selections + atomic per-user throttle
+lib/menu.js                 setMyCommands scopes + menu button
+lib/audience.js             KV audience list for broadcasts
+lib/owner.js                owner-only alerts
 ```
 
 ## Invariants — do not break these
@@ -43,11 +51,18 @@ lib/owner.js             owner-only alerts
 4. **Every edit is flood-safe.** Use `shouldEdit()` with `config.progressIntervalS`.
 5. **Size ceilings are honest.** ≤ 19 MB by URL, ≤ 28 MB streamed, above that a
    refusal with the real numbers. Never promise more.
+6. **A download always ends in words.** Every `deliver()` run closes its job in
+   `lib/jobs.js` (`done` / `failed`), and `tasks/watch.js` closes the ones that
+   died with the isolate (`stalled`). A user must never be left with a frozen
+   card and no explanation.
+7. **Modern Bot API is a bonus, never a dependency.** `lib/rich.js` tries the
+   10.x method and falls back to `parse_mode=HTML` on any error; `safeCall()`
+   swallows a method the runtime does not expose.
 
 ## Before you push
 
 ```bash
-npm test                                    # 40 checks, stub sdk, no network
+npm test                                    # 64 checks, stub sdk, no network
 npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
 npx tgcloud push                            # plain push: deploys handlers, tasks, lib
 npx tgcloud webhook                         # expect: in sync

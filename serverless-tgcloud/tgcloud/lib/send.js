@@ -45,7 +45,14 @@ export async function sendByUrl(input) {
     ...(withThumbnail ? { thumbnail: input.thumbnail || undefined } : {}),
     ...(choice.kind === "audio"
       ? { audio: choice.url }
-      : { video: choice.url, supports_streaming: true, height: choice.height || undefined }),
+      : {
+          video: choice.url,
+          supports_streaming: true,
+          height: choice.height || undefined,
+          // Bot API 7.3+: caption above the media, so the title/meta read first
+          // and the thumbnail is the first thing the eye lands on.
+          show_caption_above_media: true,
+        }),
     ...(input.threadId ? { message_thread_id: input.threadId } : {}),
   });
 
@@ -130,7 +137,12 @@ export async function sendByBytes(input) {
     ...(withThumbnail ? { thumbnail: input.thumbnail || undefined } : {}),
     ...(choice.kind === "audio"
       ? { audio: file, title, performer: input.performer || undefined }
-      : { video: file, supports_streaming: true, height: choice.height || undefined }),
+      : {
+          video: file,
+          supports_streaming: true,
+          height: choice.height || undefined,
+          show_caption_above_media: true,
+        }),
   });
 
   try {
@@ -154,6 +166,7 @@ async function callWithThumbnailFallback(method, buildParams) {
     return await api[method](buildParams(withThumb));
   } catch (error) {
     const description = String(error?.description ?? "").toLowerCase();
+    // A refused thumbnail must never cost the user their file.
     if (error instanceof BotApiError && error.code === 400 && description.includes("thumb")) {
       return await api[method](buildParams(false));
     }

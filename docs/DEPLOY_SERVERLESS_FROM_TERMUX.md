@@ -82,7 +82,7 @@ you do **not** need today.
 
 ```bash
 npm install            # local dev dependency: @tgcloud/cli
-npm test               # 40 checks, offline, ~1 second
+npm test               # 64 checks, offline, ~1 second
 ```
 
 `npm test` installs a stub `sdk` into `node_modules/sdk` (git-ignored, never
@@ -109,12 +109,25 @@ export const config = {
   maxVideoHeight: 720,
   userCooldownS: 5,
   notifyOwner: true,
-  gifDownloadFileId: "",               // optional, see §9
-  gifUploadFileId: "",
+
+  // optional: keep working when the first key is rejected
+  typetubeKeyAlt: "",                  // a second TypeTube key
+  typetubeBaseAlt: "",                 // its origin ("" = same as typetubeBase)
+  fallbackResolvers: [],               // [{ name: "home", base: "https://…", key: "…" }]
+
+  // optional tuning: how long a silent download may be before the bot says so
+  stallSeconds: 90,
+  urlPatienceSeconds: 180,
+  watchIntervalS: 45,
+  watchMaxChecks: 12,
 };
 ```
 
 Save with `Ctrl+O`, `Enter`, `Ctrl+X`.
+
+> **Only `ownerId` and `typetubeKey` matter on the first deploy.** Everything
+> else has a working default: the start banner, the ETA GIFs, the buttons and the
+> watchdog all work with no further setup.
 
 > You do not have your numeric id yet? Deploy first with `ownerId: 0`, send
 > `/id` to the bot, then edit this file and `push` again.
@@ -248,6 +261,26 @@ Test clip
 > links at all (they are signed and IP-bound), so those downloads are streamed
 > through the isolate and capped at 28 MB. That is a platform ceiling, not a bug —
 > the bot says so instead of failing with a Telegram error.
+
+### What a download looks like, and why it cannot go quiet
+
+```
+tap a format
+  → a card appears at once (the video's thumbnail, "checking size…", elapsed 0s)
+  → the ETA GIF takes over and its caption shows MB, %, MB/s and ETA
+  → ⬆️ Uploading, then the file with its thumbnail and full details
+```
+
+If the platform kills the task halfway, nothing can run to say so — but the bot
+scheduled a **watchdog** task before it started. 90 seconds of silence and the
+watchdog edits that same card into "⌛️ This is taking too long" and attaches a
+**🔁 Retry** button for the exact same quality. A download now always ends with
+either a file, an explicit error, or that card. `📊 Status` on a running job
+answers with the live numbers without touching a message.
+
+If you ever see rich cards degrade to plain text or the buttons lose their
+colours, that is the runtime or the Telegram client being older than Bot API
+10.x — the fallback is deliberate and nothing is broken.
 
 ---
 

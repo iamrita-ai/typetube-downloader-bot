@@ -14,6 +14,9 @@ export const world = {
     resolveStatus: 200,
     cdn: {},
     botApiError: null,
+    richFails: false,
+    resolveByHost: {},
+    sendPhotoFails: false,
   },
 };
 
@@ -28,6 +31,9 @@ export function reset(overrides = {}) {
     resolveStatus: 200,
     cdn: {},
     botApiError: null,
+    richFails: false,
+    resolveByHost: {},
+    sendPhotoFails: false,
     ...overrides,
   });
   globalThis.__TT_STUB__ = world;
@@ -51,7 +57,11 @@ let messageIdCursor = 1000;
 
 const BOT_METHODS = [
   "sendMessage",
+  "sendRichMessage",
   "editMessageText",
+  "editMessageCaption",
+  "editMessageReplyMarkup",
+  "sendPhoto",
   "sendVideo",
   "sendAudio",
   "sendAnimation",
@@ -74,7 +84,16 @@ function callBotApi(method, params) {
       throw new BotApiError(method, failure.code, failure.description, failure.parameters);
     }
   }
+  if (method === "sendRichMessage" && world.config.richFails) {
+    throw new BotApiError(method, 400, "Bad Request: rich messages are not supported");
+  }
+  if (method === "sendPhoto" && world.config.sendPhotoFails) {
+    throw new BotApiError(method, 400, "Bad Request: wrong file identifier/HTTP URL specified");
+  }
   if (method === "deleteMessage" || method === "answerCallbackQuery") return true;
+  if (method === "editMessageReplyMarkup" || method === "editMessageCaption" || method === "editMessageText") {
+    return true;
+  }
   return { message_id: (messageIdCursor += 1), chat: { id: params?.chat_id } };
 }
 
@@ -142,6 +161,19 @@ export async function fetch(url, init = {}) {
 
   if (url.includes("/resolve") || url.includes("/auth/token")) {
     const cfg = world.config;
+    const host = String(url).split("/")[2] ?? "";
+    const perHost = cfg.resolveByHost?.[host];
+    if (perHost) {
+      if (perHost.status && perHost.status !== 200) {
+        const error = { success: false, error: { code: perHost.code ?? "UNAUTHORIZED", message: "bad key" } };
+        return new Response({ status: perHost.status, headers: { "content-type": "application/json" }, body: error });
+      }
+      return new Response({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: perHost.body ?? { ok: true, data: { token: "tok_1" } },
+      });
+    }
     if (cfg.resolveStatus !== 200) {
       const error = { success: false, error: { code: "UNAUTHORIZED", message: "bad key" } };
       return new Response({ status: cfg.resolveStatus, headers: { "content-type": "application/json" }, body: error });

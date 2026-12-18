@@ -138,10 +138,30 @@ home: it already runs FFmpeg and yt-dlp in a container, and an MTProto upload pa
 That is a VPS/Render-Web-Service deployment, not a Serverless one — see
 [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md) and [`DEPLOY_VPS.md`](DEPLOY_VPS.md).
 
-And no yt-dlp fallback exists in `serverless-tgcloud/` for the same reason: yt-dlp
-is a Python program that needs a filesystem, a subprocess and FFmpeg. The Serverless
-project has exactly one engine (TypeTube REST) because that is the only thing it
-*can* have; the Python worker has all three (TypeTube → typetube-node → yt-dlp).
+### "Then at least make yt-dlp a *fallback*"
+
+A fallback is still executed code. Inside the isolate, `spawn`, `exec`, `require`,
+`fs`, `Deno.run`, worker threads and even `setTimeout` do not exist — so a
+"fallback" that shells out to `yt-dlp` is not a smaller version of the same idea,
+it is a different runtime. There is no degraded mode to switch to.
+
+What a fallback *can* be here is **another HTTP resolver**, and that now exists
+(`lib/typetube.js`):
+
+| Hop | Configured by | What it is |
+|---|---|---|
+| 1 | `typetubeKey` | TypeTube REST, the default engine |
+| 2 | `typetubeKeyAlt` (+ `typetubeBaseAlt`) | a second key with its own quota |
+| 3 | `fallbackResolvers: [{name, base, key}]` | any endpoint that answers `GET /resolve?url=` with the same JSON |
+
+Each hop is recorded, `/diag` shows `engine chain:` and `via <engine>`, and a
+total failure names every hop in the owner alert (`typetube=UNAUTHORIZED,
+typetube-alt=OK`). The user only sees "I could not read that link".
+
+The engines that need a machine — yt-dlp, FFmpeg, aria2, Pyrogram — do exist in
+this repo, in the Python worker (`../app`), where they run in a container:
+TypeTube → typetube-node → yt-dlp. That is a second deployment, not a fallback
+inside Serverless, and Serverless-only users never need it.
 
 ---
 

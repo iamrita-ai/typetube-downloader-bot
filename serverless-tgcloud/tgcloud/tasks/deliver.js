@@ -1,21 +1,31 @@
 // The actual delivery, run in the background so no update ever waits on it.
-//   1. probe the size (HEAD — no bytes moved)
-//   2. pick the route: URL hand-off (≤19 MB) or stream-through (≤28 MB)
-//   3. deliver, keeping one progress card alive meanwhile
+//   1. open the progress card at once (thumbnail photo / text) and start a watchdog
+//   2. probe the size (HEAD — no bytes moved) and pick the route
+//   3. deliver, keeping the card — or the ETA GIF's caption — alive meanwhile
+//   4. close the job in KV either way, so the watchdog never has to guess
 
 import { api, tasks } from "sdk";
 import { config } from "../lib/config.js";
 import { decide, needsDirectFetch, tooBigMessage } from "../lib/delivery.js";
-import { duration as fmtDuration, escapeHtml, shorten } from "../lib/format.js";
+import { infoKeyboard, retryKeyboard } from "../lib/cards.js";
+import { duration as fmtDuration, escapeHtml, eta, shorten } from "../lib/format.js";
+import { finishJob, startJob } from "../lib/jobs.js";
 import { alertOwner, outcomeLine } from "../lib/owner.js";
-import { DeliveryError, progressWriter, sendByBytes, sendByUrl } from "../lib/send.js";
+import { DeliveryError, sendByBytes, sendByUrl } from "../lib/send.js";
+import {
+  attachGif,
+  closeSurface,
+  failSurface,
+  openSurface,
+  renderSurface,
+  swapGif,
+} from "../lib/surface.js";
 import { probeSize } from "../lib/typetube.js";
 
 const MAX_ATTEMPTS = 2;
 
 export default async function deliver(input) {
   const chatId = input?.chatId;
-  const messageId = input?.messageId ?? null;
   const title = String(input?.title ?? "media");
   const choice = input?.choice ?? {};
   const attempt = Number(input?.attempt ?? 0);
@@ -30,34 +40,38 @@ export default async function deliver(input) {
     return;
   }
 
+  const jobId =
+    input?.jobId ||
+    (await startJob({
+      chatId,
+      title,
+      kind,
+      selectionId: input?.selectionId ?? "",
+      index: Number.isFinite(input?.index) ? input.index : 0,
+    }));
+
+  // One watchdog per job: it is the answer to "did it fail or is it still going?"
+  if (!input?.watched) {
+    await tasks
+      .enqueue("watch", { jobId, checks: 0 }, { delay: Math.max(10, Number(config.watchIntervalS) || 45) })
+      .catch(() => {});
+  }
+
   const caption = buildCaption(input);
   const startedAt = Date.now();
-  const writer = progressWriter({ chatId, messageId, title, durationSeconds: input?.duration });
-  let gifMessageId = null;
-
-  const showGif = async (fileId, text) => {
-    if (!fileId) return;
-    try {
-      const sent = await api.sendAnimation({
-        chat_id: chatId,
-        animation: fileId,
-        caption: text,
-        parse_mode: "HTML",
-      });
-      gifMessageId = sent?.message_id ?? null;
-    } catch {
-      // A missing GIF must never break a delivery.
-    }
-  };
-
-  const dropGif = async () => {
-    if (!gifMessageId) return;
-    await api.deleteMessage({ chat_id: chatId, message_id: gifMessageId }).catch(() => {});
-    gifMessageId = null;
-  };
+  const surface = await openSurface({
+    chatId,
+    kind,
+    title,
+    durationSeconds: Number(input?.duration) || 0,
+    thumbnail: config.showThumbnails ? input?.thumbnail || "" : "",
+    jobId,
+    jobLabel: String(choice.label ?? kind),
+  });
 
   try {
     const size = await probeSize(choice.url);
+    surface.sizeHint = Number(size) || 0;
     // googlevideo & co. are IP-bound and signed: Telegram's fetchers get a 403,
     // which is the "failed to get HTTP URL content" the owner sees. Stream those.
     const forceBuffer = needsDirectFetch(choice.url);
@@ -69,14 +83,14 @@ export default async function deliver(input) {
     });
 
     if (plan.mode === "too_big") {
-      await tooBig(chatId, messageId, size, kind, limits);
+      await tooBig(surface, jobId, size, kind, limits);
       return;
     }
 
     // ---- route 1: Telegram fetches the URL itself ------------------------
     if (plan.mode === "url") {
-      await writer({ stage: "download", done: 0, total: size ?? 0, startedAt });
-      await showGif(config.gifDownloadFileId || config.gifDownloadUrl, "⬇️ <b>Downloading…</b>");
+      await renderSurface(surface, { stage: "download", done: 0, total: size ?? 0, force: true });
+      await attachGif(surface, gifFor("download"), { stage: "download", done: 0, total: size ?? 0 });
       try {
         await sendByUrl({
           chatId,
@@ -86,13 +100,14 @@ export default async function deliver(input) {
           caption,
           performer: input?.platform,
           thumbnail: config.showThumbnails ? input?.thumbnail || "" : "",
+          threadId: input?.threadId,
         });
-        await dropGif();
-        await clearCard(chatId, messageId);
+        await closeSurface(surface);
+        await dropOfferCard(input?.messageId, surface.messageId);
+        await finishJob(jobId, "done");
         return;
       } catch (error) {
         const failure = error instanceof DeliveryError ? error : new DeliveryError("failed", String(error));
-        await dropGif();
 
         // The size was unknown and the file was too big for the URL route —
         // stream it instead when it still fits the isolate.
@@ -111,8 +126,8 @@ export default async function deliver(input) {
     }
 
     // ---- route 2: stream it through the isolate --------------------------
-    await showGif(config.gifDownloadFileId || config.gifDownloadUrl, "⬇️ <b>Downloading…</b>");
-    await writer({ stage: "download", done: 0, total: size ?? 0, startedAt });
+    await renderSurface(surface, { stage: "download", done: 0, total: size ?? 0, force: true });
+    await attachGif(surface, gifFor("download"), { stage: "download", done: 0, total: size ?? 0 });
 
     let gifSwapped = false;
     await sendByBytes({
@@ -124,40 +139,54 @@ export default async function deliver(input) {
       performer: input?.platform,
       thumbnail: config.showThumbnails ? input?.thumbnail || "" : "",
       totalBytes: size,
+      threadId: input?.threadId,
       onProgress: async (state) => {
         if (state.stage === "upload" && !gifSwapped) {
           gifSwapped = true;
-          await dropGif();
-          await showGif(config.gifUploadFileId || config.gifUploadUrl, "⬆️ <b>Uploading…</b>");
+          await swapGif(surface, gifFor("upload"), { stage: "upload", done: 0, total: size ?? 0 });
         }
-        await writer({ stage: state.stage ?? "download", ...state });
+        await renderSurface(surface, { stage: state.stage ?? "download", done: state.done, total: state.total });
       },
     });
 
-    await dropGif();
-    await clearCard(chatId, messageId);
+    await closeSurface(surface);
+    await dropOfferCard(input?.messageId, surface.messageId);
+    await finishJob(jobId, "done");
     return;
   } catch (error) {
-    await dropGif();
     const failure = error instanceof DeliveryError ? error : new DeliveryError("failed", String(error));
 
     if (failure.kind === "too_big") {
-      await tooBig(chatId, messageId, null, kind, limits);
+      await tooBig(surface, jobId, null, kind, limits);
       return;
     }
 
     // Flood control: the Bot API told us exactly how long to wait.
     if (failure.retryAfter && attempt + 1 < MAX_ATTEMPTS) {
-      await edit(chatId, messageId, "⏳ Telegram is rate-limiting me — retrying in a few seconds…");
-      await tasks.enqueue("deliver", { ...input, attempt: attempt + 1 }, { delay: Math.round(failure.retryAfter) });
+      await finishJob(jobId, "failed", "rate limited, retrying");
+      await failSurface(surface, "⏳ Telegram is rate-limiting me — retrying in a few seconds…");
+      await tasks.enqueue(
+        "deliver",
+        { ...input, attempt: attempt + 1, jobId: null, watched: false },
+        { delay: Math.round(failure.retryAfter) },
+      );
       return;
     }
 
-    await edit(
-      chatId,
-      messageId,
-      "😕 That file could not be delivered. The source link may have expired.\n\n" +
-        "Send it again to get a fresh one.",
+    const elapsed = Math.round((Date.now() - startedAt) / 1000);
+    const retryable = Boolean(input?.selectionId);
+    await finishJob(jobId, "failed", shorten(failure.detail, 160));
+    await failSurface(
+      surface,
+      [
+        "😕 <b>That file could not be delivered</b>",
+        `<i>${escapeHtml(shorten(title, 70))}</i>`,
+        "",
+        `Stopped after ${eta(elapsed)}. The source link may have expired, or the platform ` +
+          "refused the transfer.",
+        retryable ? "Tap <b>Retry</b> to try again." : "Send the link again to get a fresh one.",
+      ].join("\n"),
+      retryable ? retryKeyboard(input.selectionId, Number(input?.index) || 0) : infoKeyboard(),
     );
     await alertOwner(
       "❌ <b>Delivery failed</b>\n" +
@@ -173,52 +202,45 @@ export default async function deliver(input) {
 }
 
 /**
+ * The resolved-link card has done its job once the file is in the chat.
+ * @param {number|null|undefined} cardId
+ * @param {number|null} surfaceId
+ * @returns {Promise<void>}
+ */
+async function dropOfferCard(cardId, surfaceId) {
+  if (!cardId || cardId === surfaceId) return;
+  await api.deleteMessage({ chat_id: undefined, message_id: cardId }).catch(() => {});
+}
+
+/**
+ * @param {"download"|"upload"} stage
+ * @returns {string} the configured GIF, file_id first then public URL
+ */
+function gifFor(stage) {
+  return String(
+    (stage === "upload" ? config.gifUploadFileId || config.gifUploadUrl : config.gifDownloadFileId || config.gifDownloadUrl) ??
+      "",
+  ).trim();
+}
+
+/**
  * Explain a size refusal to the user and record it for the owner.
- * @param {number} chatId
- * @param {number|null} messageId
+ * @param {any} surface
+ * @param {string} jobId
  * @param {number|null} size bytes when known
  * @param {"video"|"audio"} kind
  * @param {{bufferMaxMb: number}} limits
  * @returns {Promise<void>}
  */
-async function tooBig(chatId, messageId, size, kind, limits) {
+async function tooBig(surface, jobId, size, kind, limits) {
   const megabytes = size ? size / (1024 * 1024) : limits.bufferMaxMb;
   const text = tooBigMessage({ megabytes, ceilingMb: limits.bufferMaxMb, kind });
-  await edit(chatId, messageId, text);
+  await finishJob(jobId, "failed", `over the ${limits.bufferMaxMb} MB ceiling`);
+  await failSurface(surface, `<b>Too big for this mode</b>\n\n${escapeHtml(text)}`, infoKeyboard());
   await alertOwner(
     `⚠️ <b>Size ceiling hit</b>\n` +
       `size: ${size ? `${megabytes.toFixed(1)} MB` : "over limit"}\nceiling: ${limits.bufferMaxMb} MB\nkind: ${kind}`,
   );
-}
-
-/**
- * @param {number} chatId
- * @param {number|null} messageId
- * @param {string} text
- * @returns {Promise<void>}
- */
-async function edit(chatId, messageId, text) {
-  if (!messageId) return;
-  await api
-    .editMessageText({
-      chat_id: chatId,
-      message_id: messageId,
-      text,
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    })
-    .catch(() => {});
-}
-
-/**
- * The progress card has done its job once the file is in the chat.
- * @param {number} chatId
- * @param {number|null} messageId
- * @returns {Promise<void>}
- */
-async function clearCard(chatId, messageId) {
-  if (!messageId) return;
-  await api.deleteMessage({ chat_id: chatId, message_id: messageId }).catch(() => {});
 }
 
 /**
@@ -242,7 +264,10 @@ export function buildCaption(input) {
   if (source.startsWith("http")) {
     lines.push(`🔗 <a href="${escapeHtml(source)}">source</a>`);
   }
+  if (config.botUsername && !config.botUsername.startsWith("your_")) {
+    lines.push(`<i>via @${escapeHtml(config.botUsername)}</i>`);
+  }
   return lines.join("\n");
 }
 
-export const _internals = { buildCaption, tooBig };
+export const _internals = { buildCaption, tooBig, gifFor };

@@ -1,7 +1,8 @@
 // Every incoming message.
 //   /start /help /limits /id /about   -> rich panels, no network
-//   /diag /fileid                     -> owner only
-//   any supported link                -> TypeTube resolve -> format buttons
+//   /diag /fileid /syncmenu /audience /broadcast  -> owner only
+//   write_access_allowed              -> a user was invited by the owner: greet them
+//   any supported link                -> resolve -> format buttons
 
 import { api, tasks } from "sdk";
 import { config } from "../lib/config.js";
@@ -13,8 +14,11 @@ import {
   idText,
   limitsText,
   mainKeyboard,
+  panelRich,
   panelText,
+  resolveRich,
   resolveText,
+  welcomeRich,
   welcomeText,
 } from "../lib/cards.js";
 import { alertOwner, isOwner } from "../lib/owner.js";
@@ -22,6 +26,7 @@ import { loadAudience, rememberUser } from "../lib/audience.js";
 import { syncMenu } from "../lib/menu.js";
 import { buildChoices, normalise } from "../lib/media.js";
 import { escapeHtml, shorten } from "../lib/format.js";
+import { sendRich } from "../lib/rich.js";
 import { allowRequest, newId, saveSelection } from "../lib/state.js";
 import { resolveMedia, selfCheck } from "../lib/typetube.js";
 
@@ -30,8 +35,18 @@ const URL_PATTERN = /https?:\/\/[^\s<>"']+/i;
 export default async function handler(message, ctx) {
   const chatId = message?.chat?.id;
   const userId = message?.from?.id;
-  const text = String(message?.text ?? "").trim() || String(message?.caption ?? "").trim();
   if (!chatId) return { skipped: "no chat" };
+
+  // Bot API 10.5: the owner can invite users with https://t.me/botinvite/<bot>.
+  // Each invite produces a service message — greet the person immediately instead
+  // of leaving them in an empty chat.
+  if (message?.write_access_allowed) {
+    await rememberUser(userId).catch(() => {});
+    await sendWelcome(chatId, userId, { invited: Boolean(message.write_access_allowed.inviter) });
+    return { handled: "write-access" };
+  }
+
+  const text = String(message?.text ?? "").trim() || String(message?.caption ?? "").trim();
 
   if (text === "/start" || text.startsWith("/start ")) {
     await rememberUser(userId).catch(() => {});
@@ -49,8 +64,12 @@ export default async function handler(message, ctx) {
         `public commands: ${report.public}`,
         `owner commands: ${report.owner}`,
         `menu button: ${report.menuButton ? "set" : "unchanged"}`,
+        "",
+        `invite link: <code>https://t.me/botinvite/${escapeHtml(config.botUsername)}</code>`,
+        "<i>Anyone who joins through it gets greeted automatically.</i>",
       ].join("\n"),
       parse_mode: "HTML",
+      disable_web_page_preview: true,
     });
     return { handled: "syncmenu" };
   }
@@ -90,26 +109,15 @@ export default async function handler(message, ctx) {
     return { handled: "broadcast" };
   }
 
-  if (text === "/help" || text === "/about") {
-    const panel = text === "/about" ? PANELS.about : PANELS.help;
-    await api.sendMessage({
-      chat_id: chatId,
-      text: panelText(panel, { userId }),
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-      reply_markup: mainKeyboard(isOwner(userId)),
+  if (text === "/help" || text === "/about" || text === "/limits") {
+    const panel = text === "/about" ? PANELS.about : text === "/limits" ? PANELS.limits : PANELS.help;
+    await sendRich({
+      chatId,
+      html: panelRich(panel) ?? panelText(panel, { userId }),
+      fallbackText: panelText(panel, { userId }) ?? helpText(),
+      markup: mainKeyboard(isOwner(userId)),
     });
     return { handled: panel };
-  }
-
-  if (text === "/limits") {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: limitsText(),
-      parse_mode: "HTML",
-      reply_markup: mainKeyboard(isOwner(userId)),
-    });
-    return { handled: "limits" };
   }
 
   if (text === "/id") {
@@ -152,12 +160,12 @@ export default async function handler(message, ctx) {
   // --- media links --------------------------------------------------------
   const match = URL_PATTERN.exec(text);
   if (!match) {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: welcomeText(),
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-      reply_markup: mainKeyboard(isOwner(userId)),
+    await sendRich({
+      chatId,
+      html: welcomeText(),
+      fallbackText: welcomeText(),
+      markup: mainKeyboard(isOwner(userId)),
+      replyTo: message?.message_id,
     });
     return { handled: "no-link" };
   }
@@ -168,27 +176,36 @@ export default async function handler(message, ctx) {
   }
 
   const url = cleanUrl(match[0]);
-  await api.sendMessage({ chat_id: chatId, text: "🔍 Reading the link…" });
+  const reading = await api
+    .sendMessage({ chat_id: chatId, text: "🔍 Reading the link…" })
+    .catch(() => null);
 
   const result = await resolveMedia(url);
   if (!result.ok) {
+    if (reading?.message_id) {
+      await api.deleteMessage({ chat_id: chatId, message_id: reading.message_id }).catch(() => {});
+    }
     const friendly =
       result.code === "NO_KEY"
         ? "⚙️ Downloads are not configured on this bot yet. The owner has been notified."
         : "😕 I could not read that link — it may be private, region-locked, or not supported.";
     await api.sendMessage({ chat_id: chatId, text: friendly, reply_markup: mainKeyboard(isOwner(userId)) });
     await alertOwner(
-      `❌ <b>Resolve failed</b>\nengine: typetube-rest\ncode: <code>${escapeHtml(result.code)}</code>\n` +
+      `❌ <b>Resolve failed</b>\nengines: ${escapeHtml(String(result.tried?.map((step) => `${step.engine}=${step.code}`).join(", ")) || "none")}\n` +
+        `code: <code>${escapeHtml(result.code)}</code>\n` +
         `detail: ${escapeHtml(shorten(result.message, 180))}\nurl: ${escapeHtml(url)}`,
     );
     return { resolved: false, code: result.code };
   }
 
   const media = normalise(result.data);
+  if (reading?.message_id) {
+    await api.deleteMessage({ chat_id: chatId, message_id: reading.message_id }).catch(() => {});
+  }
   if (!media) {
     await api.sendMessage({ chat_id: chatId, text: "😕 No downloadable stream came back for that link." });
     await alertOwner(
-      `❌ <b>No streams</b>\nengine: typetube-rest\nurl: ${escapeHtml(url)}\n` +
+      `❌ <b>No streams</b>\nengine: ${escapeHtml(result.engine ?? "?")}\nurl: ${escapeHtml(url)}\n` +
         `payload keys: <code>${escapeHtml(Object.keys(result.data ?? {}).slice(0, 12).join(","))}</code>`,
     );
     return { resolved: false, code: "NO_STREAMS" };
@@ -213,32 +230,43 @@ export default async function handler(message, ctx) {
     choices: choices.map(({ index, ...rest }) => rest),
   });
 
-  await api.sendMessage({
-    chat_id: chatId,
-    text: resolveText(media, { count: choices.length }),
-    parse_mode: "HTML",
-    disable_web_page_preview: false,
-    reply_markup: choicesKeyboard(selectionId, choices),
+  await sendRich({
+    chatId,
+    html: resolveRich(media, { count: choices.length }),
+    fallbackText: resolveText(media, { count: choices.length }),
+    markup: choicesKeyboard(selectionId, choices),
+    preview: true,
+    replyTo: message?.message_id,
   });
 
-  return { resolved: true, choices: choices.length, platform: media.platform };
+  return { resolved: true, choices: choices.length, platform: media.platform, engine: result.engine };
 }
 
 /**
- * /start: a picture when the owner has configured one, text otherwise.
+ * /start: a picture when the owner has configured one, a rich card otherwise.
  * @param {number} chatId
  * @param {number|undefined} userId
+ * @param {{invited?: boolean}} [options]
  * @returns {Promise<void>}
  */
-async function sendWelcome(chatId, userId) {
+async function sendWelcome(chatId, userId, options = {}) {
   const keyboard = mainKeyboard(isOwner(userId));
+  const caption = options.invited
+    ? [
+        "<b>Welcome 👋</b>",
+        "You were invited here, and the bot can already message you — nothing else to do.",
+        "",
+        ...welcomeText().split("\n").slice(3),
+      ].join("\n")
+    : welcomeText();
+
   const photo = String(config.startImageFileId ?? "").trim() || String(config.startImageUrl ?? "").trim();
   if (photo) {
     try {
       await api.sendPhoto({
         chat_id: chatId,
         photo,
-        caption: welcomeText(),
+        caption,
         parse_mode: "HTML",
         reply_markup: keyboard,
       });
@@ -247,12 +275,11 @@ async function sendWelcome(chatId, userId) {
       // a stale file_id must not cost the user their start menu
     }
   }
-  await api.sendMessage({
-    chat_id: chatId,
-    text: welcomeText(),
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-    reply_markup: keyboard,
+  await sendRich({
+    chatId,
+    html: options.invited ? caption : welcomeRich(),
+    fallbackText: caption,
+    markup: keyboard,
   });
 }
 
