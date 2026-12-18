@@ -40,6 +40,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   `WEBHOOK_SECRET` requirement — the Serverless project no longer forwards
   updates anywhere.
 
+### Fixed
+
+- Docs no longer show a copy-pastable placeholder as if it were syntax:
+  `app<id>:<secret>` is now explained as a *shape* with a real-looking example,
+  plus the exact error it causes (`TGCLOUD_TOKEN has invalid format`), the note
+  that `TGCLOUD_TOKEN` overrides `tgcloud login`, and `unset TGCLOUD_TOKEN` as
+  the fix.
+- `scripts/termux_serverless_deploy.sh` validates the token shape
+  (`^app[0-9]+:[A-Za-z0-9_-]+$`) before doing anything, and prints a fix line
+  instead of letting the CLI fail later.
+- Troubleshooting gained the stale-clone signature (`typetube-serverless-frontdoor@1.0.0`,
+  `tgcloud/lib/forward.js` in `status`) → `git pull && npm install && npm test`.
+
 ### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
   **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),

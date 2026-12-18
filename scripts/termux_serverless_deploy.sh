@@ -17,8 +17,8 @@ MODE="${1:-deploy}"
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
-warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
-die()  { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
+warn() { printf '  \033[33m!\033[0m %b\n' "$*"; }
+die()  { printf '  \033[31m✗\033[0m %b\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 
 # ------------------------------------------------------------------ 1. tools
@@ -74,7 +74,14 @@ fi
 # -------------------------------------------------------------- 4. credentials
 step "Checking CLI credentials"
 if [ -n "${TGCLOUD_TOKEN:-}" ]; then
-    ok "TGCLOUD_TOKEN is set in the environment"
+    case "$TGCLOUD_TOKEN" in
+        app*:*) : ;;
+        *) die "TGCLOUD_TOKEN has the wrong shape.\n       Yours: ${TGCLOUD_TOKEN%%:*}:…\n       Need : app<number>:<secret> with real values (no angle brackets).\n       Fix  : unset TGCLOUD_TOKEN && npx tgcloud login" ;;
+    esac
+    if ! printf '%s' "$TGCLOUD_TOKEN" | grep -qE '^app[0-9]+:[A-Za-z0-9_-]+$'; then
+        die "TGCLOUD_TOKEN is malformed.\n       Need : app<number>:<secret>, e.g. app9158973087:DhF2…\n       Fix  : unset TGCLOUD_TOKEN && npx tgcloud login"
+    fi
+    ok "TGCLOUD_TOKEN is set and well-formed (value not printed)"
 elif [ -f "$PROJECT/.tgcloud/token" ] || [ -d "$PROJECT/.tgcloud" ]; then
     ok "credentials found in serverless-tgcloud/.tgcloud/"
 else

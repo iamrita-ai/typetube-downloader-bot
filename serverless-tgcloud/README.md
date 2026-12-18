@@ -87,8 +87,8 @@ npm install
 npm test                                    # 39 checks, no network needed
 nano tgcloud/lib/config.js                  # ownerId + typetubeKey (the only required values)
 
-export TGCLOUD_TOKEN="app<id>:<secret>"     # @BotFather → your bot → Serverless → CLI Access
-npx tgcloud login
+npx tgcloud login                           # paste YOUR token: app9158973087:DhF2…
+# or, non-interactively:  export TGCLOUD_TOKEN="app9158973087:DhF2…"   (real values)
 npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
 npx tgcloud push                            # deploy handlers, tasks and lib
 npx tgcloud webhook sync                    # let Telegram route updates here

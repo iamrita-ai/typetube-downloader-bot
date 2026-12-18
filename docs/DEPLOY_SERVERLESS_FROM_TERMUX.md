@@ -33,7 +33,7 @@ Ceilings, with reasons: **19 MB** = Telegram's own 20 MB cap for fetching a URL
 | An Android phone with Termux | F-Droid (preferred) or Play Store | ✅ |
 | A bot token | [@BotFather](https://t.me/BotFather) → `/newbot` | ✅ |
 | Serverless switched on for that bot | @BotFather → your bot → **Serverless** | ✅ |
-| A Serverless **CLI access token** | same screen → **CLI Access** → format `app<id>:<secret>` | ✅ |
+| A Serverless **CLI access token** | same screen → **CLI Access** → looks like `app9158973087:DhF2…` | ✅ |
 | A TypeTube API key | [@TypeTubeBot](https://t.me/TypeTubeBot) → `/newkey` | ✅ |
 
 > The CLI token is **not** the Bot API token. One manages deploys, the other
@@ -118,16 +118,46 @@ Save with `Ctrl+O`, `Enter`, `Ctrl+X`.
 
 ## 6 · Log the CLI in
 
+> ⚠️ **`app<id>:<secret>` in these docs is a *shape*, not a value.** The angle
+> brackets are placeholders. A real token is digits and letters only — it starts
+> with the word `app`, then a **number**, then a colon, then the secret:
+>
+> ```
+> app9158973087:DhF2IiIocUvJLyHI_UFVLczgdhjSazxU5QjN7qgnTXI
+>    └────┬────┘ └──────────────┬───────────────┘
+>     app id                secret
+> ```
+> Copying the placeholder yields exactly this error:
+> `Error: TGCLOUD_TOKEN has invalid format. Expected "app<id>:<secret>".`
+
+Interactive (simplest — the CLI saves it in `.tgcloud/`):
+
 ```bash
 npx tgcloud login
-# paste app<id>:<secret> from @BotFather → Serverless → CLI Access
+# paste YOUR token when it asks. Expect: "Linked to app<your-number>."
 ```
 
-Non-interactive (CI, scripts, copy-paste):
+Non-interactive (CI, scripts):
 
 ```bash
-export TGCLOUD_TOKEN="app<id>:<secret>"
+export TGCLOUD_TOKEN="app9158973087:DhF2IiIocUvJLyHI_UFVLczgdhjSazxU5QjN7qgnTXI"   # your own values
 ```
+
+**`TGCLOUD_TOKEN` always wins over the saved token** — the CLI even warns about
+it. So after a successful `login`, either unset the broken variable:
+
+```bash
+unset TGCLOUD_TOKEN
+```
+
+…or export a correct one. A one-line sanity check:
+
+```bash
+echo "$TGCLOUD_TOKEN" | grep -qE '^app[0-9]+:.+$' && echo "token format OK" || echo "token format BAD"
+```
+
+If it says `BAD`, every command will fail with the error above, no matter what
+else you fix.
 
 The token lands in `.tgcloud/` (git-ignored). `npx tgcloud status` should now
 answer with your bot.
@@ -238,6 +268,10 @@ locally are deleted in the cloud too** — that is the point, but it also means
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `TGCLOUD_TOKEN has invalid format` | placeholder pasted, or a stale/truncated value | `unset TGCLOUD_TOKEN` → `npx tgcloud login`, or export a real `app<number>:<secret>` |
+| `Linked to app<id> (from env)` in `status` | the variable is winning over your login | same fix: `unset TGCLOUD_TOKEN` |
+| `npm notice run typetube-serverless-frontdoor@1.0.0` | you are on the **old** code | `git pull && npm install && npm test` (v2 prints `typetube-serverless-bot@2.0.0`) |
+| `status` lists `tgcloud/lib/forward.js` | same: stale clone | `git pull`; that file is gone in v2 |
 | `npx tgcloud webhook` says *out of sync* | someone called `setWebhook` with the raw token | `npx tgcloud webhook sync` |
 | Buttons say "This offer expired" | the KV entry passed its 1 h TTL | resend the link |
 | `TASK_NOT_FOUND` | `tasks/deliver.js` was never pushed | plain `npx tgcloud push` |
@@ -283,8 +317,12 @@ cd typetube-downloader-bot/serverless-tgcloud
 npm install && npm test
 
 nano tgcloud/lib/config.js          # ownerId + typetubeKey
-export TGCLOUD_TOKEN="app<id>:<secret>"
+# either log in interactively ...
 npx tgcloud login
+
+# ... or export a REAL token (never the placeholder, never in a git repo)
+# export TGCLOUD_TOKEN="app9158973087:DhF2…"
+unset TGCLOUD_TOKEN   # unset it if you used login and a stale value is in the way
 
 # --- deploy ---
 npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
