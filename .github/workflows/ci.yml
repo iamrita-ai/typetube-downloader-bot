@@ -81,13 +81,17 @@ jobs:
           echo "$out" | grep -q '"type":"probe"' || { echo "bridge produced no verdict"; exit 1; }
 
   serverless:
-    name: Telegram Serverless modules
+    name: Telegram Serverless modules (node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ matrix.node }}
       - name: Unit + end-to-end flow tests (stub SDK, no network)
         run: npm test
         working-directory: serverless-tgcloud

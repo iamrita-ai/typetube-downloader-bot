@@ -69,7 +69,7 @@ serverless-tgcloud/
 │       ├── bytes.js             Uint8Array plumbing (no Buffer on the platform)
 │       ├── format.js            MB, %, ETA, speed, HTML escaping
 │       └── owner.js             owner-only alerts
-└── test/                        stub-SDK tests: npm test → 39 checks
+└── test/                        stub-SDK tests: npm test → 40 checks
 ```
 
 Only `.js` files under `tgcloud/` are deployed. `test/` and `README.md` are
@@ -85,7 +85,7 @@ From a PC, or from the phone with Termux — see
 ```bash
 cd serverless-tgcloud
 npm install
-npm test                                    # 39 checks, no network needed
+npm test                                    # 40 checks, no network needed
 nano tgcloud/lib/config.js                  # ownerId + typetubeKey (the only required values)
 
 npm run doctor                              # prints the CLI version + runs the tests

@@ -82,7 +82,7 @@ you do **not** need today.
 
 ```bash
 npm install            # local dev dependency: @tgcloud/cli
-npm test               # 39 checks, offline, ~1 second
+npm test               # 40 checks, offline, ~1 second
 ```
 
 `npm test` installs a stub `sdk` into `node_modules/sdk` (git-ignored, never

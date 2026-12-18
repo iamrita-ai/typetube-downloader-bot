@@ -17,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   `retry_after`.
 - KV-backed selections (`lib/state.js`) with a 1 h TTL and an atomic per-user
   throttle, plus optional ETA GIFs by `file_id` (`/gifid`).
-- `npm test` in `serverless-tgcloud/` — 39 checks (unit + end-to-end flow) against
+- `npm test` in `serverless-tgcloud/` — 40 checks (unit + end-to-end flow) against
   a stub `sdk`, no network needed.
 - `docs/WHY_SERVERLESS_ONLY.md` — the measured limits behind the 19 MB / 28 MB
   ceilings, the three deployment shapes, and what changed after the earlier
@@ -90,6 +90,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   to `push` + `webhook sync` + `webhook`, refusing to deploy if the config is
   still placeholder-only.
 
+### Fixed (`npm test` on Node 22+)
+
+- `test/run-tests.mjs` passed a **directory** to `node --test`. Node 22 changed
+  that: the folder is treated as a test file, so `npm test` printed one synthetic
+  failure (`test at test:1:1 ✖ test — 'test failed'`) and exited non-zero even
+  though every check passes. The runner now passes the explicit `test/*.test.mjs`
+  files, which behaves identically on Node 18, 20, 22 and 24.
+- Verified: 40 checks (23 unit + 17 flow), `# fail 0` under both Node 20.20 and
+  Node 22.24.
+
 ### Added (root entry point — the folder no longer matters)
 
 - `package.json` at the repository root: `npm install` also installs the
@@ -123,7 +133,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   `forwardUpdates` document that nothing in v2 forwards anywhere (they are inert
   defaults).
 - Two tests: the legacy names exist and are wired to `config`, and a real v1
-  `forward.js` module imports cleanly against the current `config.js` (42 checks).
+  `forward.js` module imports cleanly against the current `config.js` (40 checks).
 
 ### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
