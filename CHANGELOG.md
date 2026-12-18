@@ -71,6 +71,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   (tree is fine, two values missing), and `--fix` repairs a git clone with
   `fetch` + `reset --hard origin/main` + `clean`.
 
+### Added (`scripts/install_serverless_fresh.sh`)
+
+- Git-free install: downloads the current `main` tarball, verifies it is really v2
+  (package name, no `lib/forward.js`, `tasks/deliver.js` present), installs the CLI
+  and runs the 40 checks — into a clean folder, so a stale checkout cannot poison
+  the deploy. Runnable straight from a raw URL, which means it works even from
+  inside the broken clone:
+  `curl -fsSL .../scripts/install_serverless_fresh.sh | bash`
+
 ### Earlier docs pass
 - **`docs/DEPLOY_SERVERLESS_FROM_TERMUX.md`** — the phone-only path: deploy the bot to
   **Telegram Serverless** *from* Termux (Termux = CLI workstation, Telegram = runtime),

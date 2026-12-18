@@ -281,6 +281,13 @@ locally are deleted in the cloud too** — that is the point, but it also means
 | No `/diag` reply | `ownerId` is still 0 | `/id`, paste, `push` |
 | `resolve: NO_KEY` in `/diag` | key missing/placeholder | `config.js` |
 
+**Git giving you trouble?** Install v2 without git at all, into a clean folder:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/iamrita-ai/typetube-downloader-bot/main/scripts/install_serverless_fresh.sh | bash
+# -> ~/typetube-serverless-v2, CLI installed, tests run, next steps printed
+```
+
 Is the clone itself the problem? One command tells you:
 
 ```bash
