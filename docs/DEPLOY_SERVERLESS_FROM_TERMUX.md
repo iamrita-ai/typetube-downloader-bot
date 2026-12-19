@@ -82,7 +82,7 @@ you do **not** need today.
 
 ```bash
 npm install            # local dev dependency: @tgcloud/cli
-npm test               # 64 checks, offline, ~1 second
+npm test               # 76 checks, offline, ~1 second
 ```
 
 `npm test` installs a stub `sdk` into `node_modules/sdk` (git-ignored, never
@@ -114,6 +114,11 @@ export const config = {
   typetubeKeyAlt: "",                  // a second TypeTube key
   typetubeBaseAlt: "",                 // its origin ("" = same as typetubeBase)
   fallbackResolvers: [],               // [{ name: "home", base: "https://…", key: "…" }]
+
+  // optional: 2 GB uploads through the worker (see docs/MTProto_2GB.md)
+  relayUrl: "",                        // e.g. "https://your-worker.onrender.com"
+  relaySecret: "",                     // the worker's RELAY_SECRET
+  relayMaxMb: 2000,
 
   // optional tuning: how long a silent download may be before the bot says so
   stallSeconds: 90,
@@ -262,14 +267,32 @@ Test clip
 > through the isolate and capped at 28 MB. That is a platform ceiling, not a bug —
 > the bot says so instead of failing with a Telegram error.
 
+### What you can send
+
+* **One link** → the bot shows the formats it really has; you tap one.
+* **Several links in one message**, or **a `.txt` file of links** → a queue. They
+  download one after another; `/cancel` stops after the current file, `/continue`
+  resumes, `/queue` shows what is left.
+* **Google Drive** file links work (`drive.google.com/file/d/…`), and Docs/Sheets/
+  Slides arrive as docx/xlsx/pptx. Folders cannot be downloaded — the bot says so.
+* **Any file type**: video, audio, images (photos up to ~9 MB, larger ones as
+  files), zip, pdf, apk, anything the source offers.
+* **Files above 28 MB** are refused with the real number — unless you configured
+  the relay ([`MTProto_2GB.md`](MTProto_2GB.md)), in which case they are uploaded
+  over MTProto by the worker, up to 2000 MB.
+
 ### What a download looks like, and why it cannot go quiet
 
 ```
 tap a format
-  → a card appears at once (the video's thumbnail, "checking size…", elapsed 0s)
-  → the ETA GIF takes over and its caption shows MB, %, MB/s and ETA
+  → a progress widget appears at once (Bot API 10.4): a real bar inside the bubble
+  → the bar moves with MB, %, MB/s and ETA; no caption churn, no "edited" mark
   → ⬆️ Uploading, then the file with its thumbnail and full details
 ```
+
+If the platform or the client has no widgets yet, the same card is drawn as the
+ETA GIF's caption, and as a plain text card after that — `progressStyle` in
+config.js decides, and "auto" always picks the best available.
 
 If the platform kills the task halfway, nothing can run to say so — but the bot
 scheduled a **watchdog** task before it started. 90 seconds of silence and the

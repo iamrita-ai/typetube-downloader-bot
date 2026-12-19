@@ -9,6 +9,9 @@ export const PUBLIC_COMMANDS = Object.freeze([
   { command: "start", description: "Menu and welcome" },
   { command: "help", description: "How to use the bot" },
   { command: "limits", description: "Size limits of this bot" },
+  { command: "queue", description: "Status of the links you queued" },
+  { command: "cancel", description: "Stop the queue after the current file" },
+  { command: "continue", description: "Resume a stopped queue" },
   { command: "id", description: "Your Telegram id" },
   { command: "about", description: "About this bot" },
 ]);

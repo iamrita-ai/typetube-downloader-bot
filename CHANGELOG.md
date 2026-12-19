@@ -6,6 +6,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased] — Telegram Serverless only (v2)
 
+### Added (any file, many links, Google Drive, and a real 2 GB path)
+
+- **Every file type.** Streams are classified (`lib/media.js#classify`) and sent
+  with the right method: `sendVideo`, `sendAudio`, `sendPhoto` (≤ 9 MB, else
+  `sendDocument`) and `sendDocument` for zip/pdf/apk/anything else. The pipeline
+  still routes by size, so a 3 MB zip arrives instantly by URL and a 24 MB one is
+  streamed.
+- **Serial queue** (`lib/queue.js` + `tasks/queue_run.js`): send several links at
+  once — or a **`.txt` full of links** — and they download one file at a time.
+  Each item resolves, picks the best format that really exists, and only starts
+  after the previous file has landed. Commands/cards: `/queue`, `/cancel`
+  (⏹ stop after the current file), `/continue` (▶️ resume), ⏸ Pause and 🗑 Drop
+  buttons. A stalled item is marked failed so the queue can never freeze.
+- **Google Drive / Docs / Sheets / Slides** (`lib/googledrive.js`): file links are
+  turned into a direct `drive.usercontent.google.com` download (including the
+  `confirm`/`uuid` token Google asks for on big files), Docs/Sheets/Slides are
+  exported as docx/xlsx/pptx, folders are refused with a sentence that makes
+  sense. Drive hosts are IP-bound, so they are always streamed, never handed to
+  Telegram.
+- **HTML widgets for progress** (`lib/widget.js`, Bot API 10.4 `sendWidget`): the
+  progress bar is now drawn *inside the message bubble* — max ~90 px of HTML with
+  inline CSS/JS reading `TelegramWidget.chatData`, moved by
+  `editMessageWidgetData`. No caption churn, no "edited" mark. `progressStyle`
+  selects `auto` (widget → GIF → text), `widget`, `gif` or `text`; every path
+  degrades into the next, so no client is left without a card.
+- **The honest 2 GB path**: `app/services/mtproto_uploader.py` (Pyrogram, 2000 MB)
+  + `POST /relay` in the worker + `lib/relay.js` in the bot. Configure
+  `MT_API_ID`/`MT_API_HASH`/`RELAY_SECRET` and `config.relayUrl`, and files above
+  the isolate ceiling are handed to the worker, which uploads them over MTProto.
+  Leave it unset and the bot refuses big files with real numbers, exactly as
+  before. See [`docs/MTProto_2GB.md`](docs/MTProto_2GB.md).
+- `/diag` now reports the engine chain and the relay state.
+- 76 JavaScript checks (was 64) + 8 Python checks for the MTProto module.
+
+### Fixed
+
+- A queue that hits a failure, a size refusal or a stall keeps walking instead of
+  stopping at the bad link.
+- The progress bar advances whenever it moves by 10 points, not only on the
+  3-second flood clock — a fast file no longer sits at 0 % until it finishes.
+
 ### Added (a download can no longer fail silently)
 
 - **`lib/jobs.js` + `tasks/watch.js` — a watchdog for long downloads.** The

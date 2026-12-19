@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import secrets
 import signal
 import time
 from typing import Any
@@ -31,13 +32,17 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler
 from aiohttp import web
 
 from app import __version__
-from app.config import Settings, get_settings
+from app.config import MB, Settings, get_settings
 from app.core.context import AppContext
 from app.core.logging_conf import alert_queue, setup_logging
 from app.handlers import setup_routers
+from app.services.mtproto_uploader import uploader_from_env
 from app.ui.owner_texts import crash
 
 log = logging.getLogger(__name__)
+
+# Background relay uploads must be kept referenced or the loop may collect them.
+_relay_tasks: set[asyncio.Task] = set()
 
 LANDING_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -111,6 +116,7 @@ def build_web_app(settings: Settings, bot: Bot, dp: Dispatcher, ctx: AppContext)
                 "uptime_seconds": int(time.time() - ctx.started_at),
                 "active_jobs": len(ctx.jobs),
                 "engines": ctx.engine_health(),
+                "mtproto": settings.mtproto_ready,
             }
         )
 
@@ -125,9 +131,67 @@ def build_web_app(settings: Settings, bot: Bot, dp: Dispatcher, ctx: AppContext)
             content_type="text/html",
         )
 
+    async def relay(request: web.Request) -> web.Response:
+        """POST /relay — MTProto upload for files a Serverless isolate cannot carry.
+
+        The Telegram Serverless bot has no sockets, so it cannot speak MTProto
+        itself. It hands the direct media URL to this endpoint instead; the worker
+        downloads it and uploads it over MTProto (Pyrogram), up to 2000 MB.
+        Authenticated with ``X-Relay-Secret``; disabled unless RELAY_SECRET is set.
+        """
+        secret = settings.relay_secret.get_secret_value() if settings.relay_secret else ""
+        if not secret:
+            return web.json_response({"ok": False, "error": "relay is disabled"}, status=404)
+        if not secrets.compare_digest(request.headers.get("x-relay-secret", ""), secret):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+
+        url = str(payload.get("url") or "")
+        try:
+            chat_id = int(payload.get("chat_id") or 0)
+        except (TypeError, ValueError):
+            chat_id = 0
+        if not url.startswith(("http://", "https://")) or chat_id == 0:
+            return web.json_response({"ok": False, "error": "url and chat_id are required"}, status=400)
+
+        uploader = uploader_from_env(settings.bot_token.get_secret_value())
+        if settings.mt_api_id:
+            uploader.api_id = settings.mt_api_id
+        if settings.mt_api_hash:
+            uploader.api_hash = settings.mt_api_hash.get_secret_value()
+        uploader.max_bytes = settings.mt_max_mb * MB
+        if not uploader.available:
+            return web.json_response({"ok": False, "error": uploader.available_reason()}, status=503)
+
+        async def run() -> None:
+            try:
+                result = await uploader.send_url(
+                    chat_id=chat_id,
+                    url=url,
+                    caption=str(payload.get("caption") or ""),
+                    filename=payload.get("filename") or None,
+                    kind=str(payload.get("kind") or "document"),
+                )
+                log.info("relay: %s bytes in %.1fs", result.bytes, result.seconds)
+            except Exception:
+                log.exception("relay upload failed")
+
+        task = asyncio.create_task(run())
+        _relay_tasks.add(task)
+        task.add_done_callback(_relay_tasks.discard)
+        return web.json_response(
+            {"ok": True, "queued": True, "max_mb": settings.mt_max_mb},
+            status=202,
+        )
+
     app.router.add_get("/", landing)
     app.router.add_get(settings.health_path, health)
     app.router.add_get("/health", health)
+    app.router.add_post("/relay", relay)
     return app
 
 

@@ -16,6 +16,7 @@ import { config } from "../lib/config.js";
 import { infoKeyboard, retryKeyboard } from "../lib/cards.js";
 import { escapeHtml, eta, shorten } from "../lib/format.js";
 import { finishJob, readJob } from "../lib/jobs.js";
+import { patchItem, readQueue } from "../lib/queue.js";
 import { alertOwner, outcomeLine } from "../lib/owner.js";
 import { renderStalled } from "../lib/progress.js";
 
@@ -100,6 +101,15 @@ export default async function watch(input) {
   if (job.surface?.messageId && job.surface.kind === "animation") {
     // A stalled GIF keeps looping "downloading" forever — remove the lie.
     await api.deleteMessage({ chat_id: chatId, message_id: job.surface.messageId }).catch(() => {});
+  }
+
+  // A queued download that died must not freeze the whole queue.
+  if (job.queue && chatId) {
+    const queue = await readQueue(chatId).catch(() => null);
+    if (queue && Number.isFinite(job.queueIndex)) {
+      await patchItem(queue, job.queueIndex, { status: "failed", error: "STALLED" }).catch(() => {});
+      await tasks.enqueue("queue_run", { chatId }, { delay: 1 }).catch(() => {});
+    }
   }
 
   await alertOwner(

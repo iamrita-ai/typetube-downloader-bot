@@ -13,7 +13,7 @@ import { bar, bytes, duration, eta, escapeHtml, mb, shorten, speed } from "./for
  * @property {number} startedAt epoch ms
  * @property {number} now epoch ms
  * @property {number} [durationSeconds]
- * @property {"video"|"audio"} [kind]
+ * @property {"video"|"audio"|"image"|"document"} [kind]
  * @property {number} [sizeHint] bytes, known before a single byte moves
  */
 
@@ -29,7 +29,7 @@ export function renderCard(state) {
   const ratio = total > 0 ? Math.min(1, done / total) : 0;
   const percent = total > 0 ? Math.floor(ratio * 100) : 0;
   const remaining = total > 0 ? Math.max(0, (total - done) / (bps || 1)) : 0;
-  const kind = state.kind === "audio" ? "audio" : "video";
+  const kind = ["audio", "image", "document"].includes(state.kind) ? state.kind : "video";
 
   const lines = [head(state.stage, kind), `<i>${escapeHtml(shorten(state.title, 70))}</i>`, ""];
 
@@ -63,8 +63,14 @@ export function renderCard(state) {
  * @param {"video"|"audio"} kind
  * @returns {string}
  */
+const ICONS = { video: "🎬", audio: "🎵", image: "🖼", document: "📄" };
+
 function head(stage, kind) {
-  if (stage === "preparing") return kind === "audio" ? "🎵 <b>Preparing audio</b>" : "🎬 <b>Preparing video</b>";
+  const icon = ICONS[kind] ?? ICONS.video;
+  if (stage === "preparing") {
+    const what = kind === "document" ? "file" : kind === "image" ? "image" : kind;
+    return `${icon} <b>Preparing ${what}</b>`;
+  }
   if (stage === "upload") return "⬆️ <b>Uploading</b>";
   return "⬇️ <b>Downloading</b>";
 }
@@ -94,7 +100,7 @@ export function shouldEdit(input) {
 
 /**
  * The static "working on it" card shown before the first byte arrives.
- * @param {{title: string, kind: "video"|"audio", size: number|null, etaSeconds: number}} input
+ * @param {{title: string, kind: "video"|"audio"|"image"|"document", size: number|null, etaSeconds: number}} input
  * @returns {string}
  */
 export function renderQueued(input) {

@@ -62,6 +62,16 @@ class Settings(BaseSettings):
     ytdlp_cookies_file: str = ""
     ytdlp_proxy: str = ""
 
+    # ------------------------------------------------------------ mtproto relay
+    #  MTProto lifts the ceiling from 50 MB (Bot API) to 2000 MB per file, but it
+    #  needs raw sockets and a long-lived process — so it lives here, in the
+    #  worker, and the Serverless bot calls POST /relay when a file is too big for
+    #  an isolate. Leave the credentials empty to keep it off.
+    mt_api_id: int = 0
+    mt_api_hash: SecretStr | None = None
+    mt_max_mb: int = 2000
+    relay_secret: SecretStr | None = None
+
     # ------------------------------------------------------------------ limits
     max_upload_mb: int = 2000
     max_duration_seconds: int = 7200
@@ -97,6 +107,17 @@ class Settings(BaseSettings):
     @classmethod
     def _clamp_upload(cls, value: int) -> int:
         return max(1, min(int(value), 2000))
+
+    @field_validator("mt_max_mb")
+    @classmethod
+    def _clamp_mt_upload(cls, value: int) -> int:
+        """MTProto's own protocol ceiling: 2000 MB, never more."""
+        return max(1, min(int(value), 2000))
+
+    @property
+    def mtproto_ready(self) -> bool:
+        """Are all three MTProto credentials present?"""
+        return bool(self.mt_api_id > 0 and self.mt_api_hash and self.bot_token)
 
     @field_validator("webhook_path", "health_path")
     @classmethod

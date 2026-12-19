@@ -21,15 +21,58 @@ export class DeliveryError extends Error {
   }
 }
 
+/** Telegram refuses a photo above this size; send it as a document instead. */
+const PHOTO_MAX_BYTES = 9 * 1024 * 1024;
+
+/**
+ * Which Bot API method carries this kind of file.
+ * @param {"video"|"audio"|"image"|"document"} kind
+ * @param {number} [size] bytes, when known
+ * @returns {"sendVideo"|"sendAudio"|"sendPhoto"|"sendDocument"}
+ */
+export function methodFor(kind, size) {
+  if (kind === "audio") return "sendAudio";
+  if (kind === "image") return Number(size) > PHOTO_MAX_BYTES ? "sendDocument" : "sendPhoto";
+  if (kind === "document") return "sendDocument";
+  return "sendVideo";
+}
+
+/**
+ * The media-specific half of a send call (URL or InputFile in, params out).
+ * @param {string} method
+ * @param {any} source URL string or InputFile
+ * @param {{height?: number|null, title?: string, performer?: string}} input
+ * @returns {Record<string, unknown>}
+ */
+function mediaParams(method, source, input) {
+  switch (method) {
+    case "sendAudio":
+      return { audio: source, title: input.title || undefined, performer: input.performer || undefined };
+    case "sendPhoto":
+      return { photo: source };
+    case "sendDocument":
+      return { document: source };
+    default:
+      return {
+        video: source,
+        supports_streaming: true,
+        height: input.height || undefined,
+        // Bot API 7.3+: the caption sits above the media, so the title/meta read
+        // first and the thumbnail is the first thing the eye lands on.
+        show_caption_above_media: true,
+      };
+  }
+}
+
 /**
  * Route 1 — hand Telegram a URL.
  * @param {{chatId: number, choice: any, title: string, duration: number, caption: string,
- *          performer?: string, thumbnail?: string, threadId?: number}} input
+ *          performer?: string, thumbnail?: string, threadId?: number, size?: number|null}} input
  * @returns {Promise<any>} the sent Message
  */
 export async function sendByUrl(input) {
   const { choice, chatId, title, duration, caption } = input;
-  const method = choice.kind === "audio" ? "sendAudio" : "sendVideo";
+  const method = methodFor(choice.kind, input.size);
 
   /**
    * @param {boolean} withThumbnail
@@ -39,20 +82,9 @@ export async function sendByUrl(input) {
     chat_id: chatId,
     caption,
     parse_mode: "HTML",
-    duration: duration || undefined,
-    title: choice.kind === "audio" ? title : undefined,
-    performer: choice.kind === "audio" ? input.performer || undefined : undefined,
+    duration: choice.kind === "video" || choice.kind === "audio" ? duration || undefined : undefined,
     ...(withThumbnail ? { thumbnail: input.thumbnail || undefined } : {}),
-    ...(choice.kind === "audio"
-      ? { audio: choice.url }
-      : {
-          video: choice.url,
-          supports_streaming: true,
-          height: choice.height || undefined,
-          // Bot API 7.3+: caption above the media, so the title/meta read first
-          // and the thumbnail is the first thing the eye lands on.
-          show_caption_above_media: true,
-        }),
+    ...mediaParams(method, choice.url, { ...input, title }),
     ...(input.threadId ? { message_thread_id: input.threadId } : {}),
   });
 
@@ -120,29 +152,22 @@ export async function sendByBytes(input) {
       .catch(() => {});
   }
 
-  const name = fileName(title, choice.mimeType);
+  const name = fileName(title, choice.mimeType, choice.filename);
   const file = new InputFile(bytes, name, { type: choice.mimeType });
+  const method = methodFor(choice.kind, bytes.length);
 
   const common = {
     chat_id: chatId,
     caption,
     parse_mode: "HTML",
-    duration: duration || undefined,
+    duration: choice.kind === "video" || choice.kind === "audio" ? duration || undefined : undefined,
     ...(input.threadId ? { message_thread_id: input.threadId } : {}),
   };
 
-  const method = choice.kind === "audio" ? "sendAudio" : "sendVideo";
   const params = (withThumbnail) => ({
     ...common,
     ...(withThumbnail ? { thumbnail: input.thumbnail || undefined } : {}),
-    ...(choice.kind === "audio"
-      ? { audio: file, title, performer: input.performer || undefined }
-      : {
-          video: file,
-          supports_streaming: true,
-          height: choice.height || undefined,
-          show_caption_above_media: true,
-        }),
+    ...mediaParams(method, file, { ...input, title }),
   });
 
   try {
@@ -156,12 +181,12 @@ export async function sendByBytes(input) {
 /**
  * Send with a thumbnail, and retry once without it when Telegram refuses the
  * image. A bad thumbnail must never cost the user their file.
- * @param {"sendVideo"|"sendAudio"} method
+ * @param {"sendVideo"|"sendAudio"|"sendPhoto"|"sendDocument"} method
  * @param {(withThumbnail: boolean) => Record<string, unknown>} buildParams
  * @returns {Promise<any>}
  */
 async function callWithThumbnailFallback(method, buildParams) {
-  const withThumb = method === "sendVideo" || method === "sendAudio";
+  const withThumb = (method === "sendVideo" || method === "sendAudio") === true;
   try {
     return await api[method](buildParams(withThumb));
   } catch (error) {

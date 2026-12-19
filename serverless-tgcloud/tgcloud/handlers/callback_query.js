@@ -6,8 +6,9 @@
 
 import { api, tasks } from "sdk";
 import { config } from "../lib/config.js";
-import { PANELS, mainKeyboard, panelRich, panelText } from "../lib/cards.js";
+import { PANELS, QUEUE_ACTIONS, mainKeyboard, panelRich, panelText, queueCardText, queueKeyboard } from "../lib/cards.js";
 import { describeJob, readJob } from "../lib/jobs.js";
+import { cancelQueue, dropQueue, pauseQueue, queueStats, readQueue, resumeQueue, saveQueue } from "../lib/queue.js";
 import { alertOwner, isOwner } from "../lib/owner.js";
 import { escapeHtml, shorten } from "../lib/format.js";
 import { dropKeyboard, editRich } from "../lib/rich.js";
@@ -23,6 +24,9 @@ export default async function handler(callbackQuery, ctx) {
   }
   if (prefix === "s" && first) {
     return reportStatus(callbackQuery, first);
+  }
+  if (prefix === "h" && first && Object.values(QUEUE_ACTIONS).includes(first)) {
+    return queueAction(callbackQuery, first);
   }
   if (prefix === "h" && first) {
     return openPanel(callbackQuery, first);
@@ -114,6 +118,59 @@ async function reportStatus(callbackQuery, jobId) {
   }
   await answer(callbackQuery?.id, describeJob(job));
   return { handled: "status", state: job.state };
+}
+
+/**
+ * Pause / cancel / continue / drop the queue from the card itself.
+ * @param {any} callbackQuery
+ * @param {string} action one of QUEUE_ACTIONS
+ */
+async function queueAction(callbackQuery, action) {
+  const chatId = callbackQuery?.message?.chat?.id;
+  const messageId = callbackQuery?.message?.message_id ?? null;
+  if (!chatId) return { handled: "no-chat" };
+
+  if (action === QUEUE_ACTIONS.drop) {
+    await answer(callbackQuery?.id, "Queue dropped");
+    await dropQueue(chatId);
+    if (messageId) await api.deleteMessage({ chat_id: chatId, message_id: messageId }).catch(() => {});
+    return { handled: "queue-drop" };
+  }
+
+  const queue =
+    action === QUEUE_ACTIONS.pause
+      ? await pauseQueue(chatId)
+      : action === QUEUE_ACTIONS.cancel
+        ? await cancelQueue(chatId)
+        : await resumeQueue(chatId);
+
+  if (!queue) {
+    await answer(callbackQuery?.id, "No queue here.");
+    return { handled: "no-queue" };
+  }
+
+  await answer(
+    callbackQuery?.id,
+    action === QUEUE_ACTIONS.pause ? "⏸ Paused" : action === QUEUE_ACTIONS.cancel ? "⏹ Stopped" : "▶️ Continuing",
+  );
+
+  if (messageId) {
+    await api
+      .editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: queueCardText(queue, queueStats(queue), null),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: queueKeyboard(queue.state),
+      })
+      .catch(() => {});
+  }
+
+  if (action === QUEUE_ACTIONS.resume) {
+    await tasks.enqueue("queue_run", { chatId }).catch(() => {});
+  }
+  return { handled: `queue-${action}`, state: queue.state };
 }
 
 /**

@@ -28,7 +28,11 @@ export function needsDirectFetch(url) {
     host.endsWith("ytimg.com") ||
     host.includes("ggpht.com") ||
     host.includes("googleusercontent.com") ||
-    host.endsWith("akamaized.net")
+    host.endsWith("akamaized.net") ||
+    // Google Drive / Docs answer only the session that asked for the file
+    host === "drive.google.com" ||
+    host === "docs.google.com" ||
+    host.endsWith("drive.usercontent.google.com")
   );
 }
 
@@ -87,12 +91,18 @@ export function estimateSeconds(bytes, bps = 1_500_000) {
 
 /**
  * Human sentence for the "too big" case — no backend names, no stack traces.
- * @param {{megabytes: number, ceilingMb: number, kind: "video"|"audio"}} input
+ * @param {{megabytes: number, ceilingMb: number, kind: "video"|"audio"|"image"|"document"}} input
  * @returns {string}
  */
 export function tooBigMessage(input) {
   const size = input.megabytes.toFixed(1);
   const ceiling = Math.round(input.ceilingMb);
+  if (input.kind === "document" || input.kind === "image") {
+    return (
+      `This file is ${size} MB — over the ${ceiling} MB limit of the free hosting mode.\n\n` +
+      "Split it, or use the self-hosted mode (2 GB) described in docs/WHY_SERVERLESS_ONLY.md."
+    );
+  }
   if (input.kind === "video") {
     return (
       `This video is ${size} MB — over the ${ceiling} MB limit of the free hosting mode.\n\n` +

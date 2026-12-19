@@ -20,10 +20,14 @@ built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 | Capability | On Serverless alone | Notes |
 |---|---|---|
 | Video/audio from 18+ platforms | ✅ | TypeTube REST (`api.typetube.xyz`) — same API as the Python/Node packages |
+| Images, zip, pdf, apk — any file the source offers | ✅ | Auto-classified: photo ≤ 9 MB, everything else as a document |
+| Several links at once, or a `.txt` of links | ✅ | Serial queue with `/queue`, `/cancel`, `/continue` and pause/drop buttons |
+| Google Drive / Docs / Sheets / Slides | ✅ | Direct-download URL + export links; folders refused with a sentence |
 | Files up to **19 MB** | ✅ instant | Delivered by URL: Telegram downloads it, we move zero bytes |
 | Files **19–28 MB** | ✅ slower | Streamed through the isolate and uploaded as bytes |
-| Files above **28 MB** | ❌ | Hard ceiling of this runtime — see below |
-| Any 2 GB file | ❌ | Not possible on Serverless by anyone: the public Bot API caps uploads at 50 MB, and 2 GB needs a self-hosted Bot API server on a real machine |
+| Files above **28 MB** | ⚙️ opt-in | With `relayUrl` set they go to the worker and are uploaded over MTProto (2000 MB) — [`docs/MTProto_2GB.md`](../docs/MTProto_2GB.md) |
+| Files above **28 MB**, no relay | ❌ | Hard ceiling of this runtime — refused with the real number |
+| Any 2 GB file | ⚙️ opt-in | 2 GB is an MTProto number: the bot hands the file to the worker over one HTTP call, the worker uploads over MTProto. Serverless alone can never do it — see §6 of the WHY doc |
 | Live progress: MB done/total, %, speed, ETA, elapsed | ✅ | Real byte counters while streaming, written into the ETA GIF's caption |
 | A job that dies says so | ✅ | `tasks/watch.js` reads a KV heartbeat and posts "too long" + **🔁 Retry** |
 | 📊 Status button on a running job | ✅ | answers with stage, MB moved and elapsed seconds, instantly |
@@ -33,6 +37,7 @@ built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 | A second resolve engine when the key dies | ✅ | `typetubeKeyAlt` + `fallbackResolvers` (same `/resolve` protocol) |
 | yt-dlp / ffmpeg / aria2 as a fallback | ❌ | Needs a process and a disk — impossible in a V8 isolate, even as a "fallback" |
 | Rich UI: start picture, inline menu, panels, cancel | ✅ | `startImageFileId` + `h:` callbacks |
+| Progress widget drawn in the bubble | ✅ | Bot API 10.4 `sendWidget` + `editMessageWidgetData`, with GIF/text fallback |
 | Video thumbnails + quality picker | ✅ | the source artwork travels with the file |
 | ETA GIF during download and upload | ✅ optional | Uses a `file_id` you upload once (`/gifid`) |
 | Instant owner alerts, `/diag` | ✅ | Owner-only, nothing leaks to users |
@@ -216,6 +221,24 @@ caption `/fileid`, copy the id into `startImageFileId` / `gifDownloadFileId` /
 `gifUploadFileId` — a set `file_id` wins over the URL. A stale or foreign id is
 caught and the bot falls back to the text menu, so the config can never break
 `/start`.
+
+### The queue
+
+Two links in one message — or a `.txt` full of them — and the bot walks them one
+file at a time:
+
+```
+📚 Queue · 1 of 4
+▰▰▱▱▱▱▱▱▱▱ 25%
+✅ 1 done · ⏳ 3 left
+⬇️ now: some video title…
+[⏸ Pause] [✖ Cancel]
+```
+
+`/queue` prints the list, `/cancel` stops after the file in flight (nothing can
+kill a running isolate mid-transfer, and the bot says so instead of pretending),
+`/continue` puts the skipped links back and resumes. A failed or stalled item is
+recorded and the queue keeps walking — one bad link never costs you the rest.
 
 ### If the resolve key dies: the engine chain
 

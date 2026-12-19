@@ -132,8 +132,12 @@ big files over **MTProto** (Pyrogram) using `api_id` + `api_hash`:
 So the 2 GB ceiling exists — **behind a protocol and a machine you don't get on
 Serverless**. Nothing was "not integrated": there is no place to put it.
 
-**If you want those 2 GB**, the Python worker in [`../app`](../app) is the right
-home: it already runs FFmpeg and yt-dlp in a container, and an MTProto upload path
+**If you want those 2 GB**, this repo now implements the path end to end:
+[`MTProto_2GB.md`](MTProto_2GB.md) — Pyrogram in the worker (2000 MB) plus a
+one-request `POST /relay` that the Serverless bot calls for files above its
+ceiling. It is opt-in; without it the bot refuses big files honestly.
+
+The Python worker in [`../app`](../app) is the right home: it already runs FFmpeg and yt-dlp in a container, and an MTProto upload path
 (Pyrogram with `api_id`/`api_hash`) is what would lift it from 50 MB to 2000 MB.
 That is a VPS/Render-Web-Service deployment, not a Serverless one — see
 [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md) and [`DEPLOY_VPS.md`](DEPLOY_VPS.md).

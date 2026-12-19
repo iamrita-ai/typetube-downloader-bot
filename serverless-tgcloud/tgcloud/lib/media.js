@@ -21,6 +21,7 @@
  * @property {string} platform
  * @property {object[]} videos
  * @property {object[]} audios
+ * @property {object[]} documents anything else: zip, pdf, apk, images…
  */
 
 /**
@@ -41,8 +42,20 @@ export function normalise(payload) {
     ...pickStreams(payload.bestAudio),
   ]).filter((stream) => typeof stream?.url === "string" && stream.url.startsWith("http"));
 
-  if (videos.length === 0 && audios.length === 0) return null;
-  if (!hasAudioTrack(videos) && audios.length === 0) return null;
+  // Everything that is neither video nor audio (zip, pdf, jpg, apk…) is a
+  // document as far as delivery is concerned: sendDocument carries any file.
+  const documents = dedupe([
+    ...asArray(payload.documents),
+    ...asArray(payload.files),
+    ...asArray(payload.attachments),
+    ...pickStreams(payload.bestDocument),
+  ]).filter((stream) => typeof stream?.url === "string" && stream.url.startsWith("http"));
+
+  if (videos.length === 0 && audios.length === 0 && documents.length === 0) return null;
+  // A silent video with no audio fallback and no other payload is unplayable here.
+  if (videos.length > 0 && !hasAudioTrack(videos) && audios.length === 0 && documents.length === 0) {
+    return null;
+  }
 
   return {
     title: String(payload.title ?? "Untitled").trim() || "Untitled",
@@ -51,6 +64,7 @@ export function normalise(payload) {
     platform: String(payload.platform ?? "media"),
     videos,
     audios,
+    documents,
   };
 }
 
@@ -133,7 +147,75 @@ export function buildChoices(media, options = {}) {
     });
   }
 
+  // Documents last: they are the "everything else" bucket (zip, pdf, apk, image).
+  const documents = media.documents ?? [];
+  for (const stream of documents.slice(0, 3)) {
+    const kind = classify(stream);
+    choices.push({
+      kind,
+      label: documentLabel(stream),
+      url: stream.url,
+      mimeType: String(stream.mimeType ?? "application/octet-stream"),
+      filename: String(stream.filename ?? stream.name ?? ""),
+      height: null,
+      bitrate: null,
+      hasAudio: false,
+    });
+  }
+
   return choices.map((choice, index) => ({ ...choice, index }));
+}
+
+/**
+ * The pick a queue makes without asking: best muxed video at or below
+ * `maxHeight`, else the best audio, else the first document.
+ * @param {Choice[]} choices
+ * @param {{maxHeight?: number}} [options]
+ * @returns {Choice|null}
+ */
+export function defaultChoice(choices, options = {}) {
+  const maxHeight = Number(options.maxHeight) || 720;
+  const videos = choices.filter((choice) => choice.kind === "video");
+  const withinCap = videos.filter((choice) => !choice.height || choice.height <= maxHeight);
+  if (withinCap.length) return withinCap[0];
+  if (videos.length) return videos[videos.length - 1];
+  const audio = choices.find((choice) => choice.kind === "audio");
+  if (audio) return audio;
+  return choices[0] ?? null;
+}
+
+/**
+ * What this stream should be delivered as.
+ * @param {any} stream
+ * @returns {"video"|"audio"|"image"|"document"}
+ */
+export function classify(stream) {
+  const declared = String(stream?.kind ?? "").toLowerCase();
+  if (declared === "video" || declared === "audio" || declared === "image" || declared === "document") {
+    return declared;
+  }
+  const mime = String(stream?.mimeType ?? "").toLowerCase();
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime.startsWith("image/")) return "image";
+  const name = String(stream?.filename ?? stream?.name ?? "").toLowerCase();
+  if (/\.(mp4|mkv|webm|mov)$/.test(name)) return "video";
+  if (/\.(mp3|m4a|opus|ogg|flac|wav)$/.test(name)) return "audio";
+  if (/\.(jpe?g|png|webp|gif|heic)$/.test(name)) return "image";
+  return "document";
+}
+
+/**
+ * Icon + label for a document/image choice.
+ * @param {any} stream
+ * @returns {string}
+ */
+function documentLabel(stream) {
+  const kind = classify(stream);
+  const name = String(stream?.filename ?? stream?.name ?? "").trim();
+  const mime = String(stream?.mimeType ?? "");
+  const pretty = name || mime.split("/").pop() || "file";
+  return `${kind === "image" ? "🖼" : "📄"} ${pretty}`.slice(0, 40);
 }
 
 function heightOf(stream) {
@@ -168,6 +250,18 @@ export function extensionFor(mimeType) {
   if (value.includes("ogg") || value.includes("opus")) return "ogg";
   if (value.includes("wav")) return "wav";
   if (value.includes("flac")) return "flac";
+  if (value.includes("zip")) return "zip";
+  if (value.includes("pdf")) return "pdf";
+  if (value.includes("jpeg")) return "jpg";
+  if (value.includes("png")) return "png";
+  if (value.includes("webp")) return "webp";
+  if (value.includes("gif")) return "gif";
+  if (value.includes("json")) return "json";
+  if (value.includes("msword")) return "doc";
+  if (value.includes("wordprocessingml")) return "docx";
+  if (value.includes("spreadsheetml")) return "xlsx";
+  if (value.includes("presentationml")) return "pptx";
+  if (value.includes("text/plain")) return "txt";
   return "bin";
 }
 
@@ -177,7 +271,12 @@ export function extensionFor(mimeType) {
  * @param {string} mimeType
  * @returns {string}
  */
-export function fileName(title, mimeType) {
+export function fileName(title, mimeType, explicit) {
+  const given = String(explicit ?? "").trim();
+  if (given) {
+    const safe = given.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 80);
+    if (safe) return /\.[a-z0-9]{1,5}$/i.test(safe) ? safe : `${safe}.${extensionFor(mimeType)}`;
+  }
   const base = String(title ?? "media")
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
     .replace(/\s+/g, " ")

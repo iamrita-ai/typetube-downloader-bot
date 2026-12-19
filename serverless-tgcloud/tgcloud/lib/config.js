@@ -72,6 +72,27 @@ export const config = {
   /** How long the watchdog waits between two checks. */
   watchIntervalS: 45,
 
+  // --- progress rendering --------------------------------------------------
+  //  "auto"   -> HTML widget (Bot API 10.4) if available, else ETA GIF, else text
+  //  "widget" -> widget only,  "gif" -> GIF only,  "text" -> one plain card
+  progressStyle: "auto",
+
+  // --- queue ---------------------------------------------------------------
+  /** Links accepted in one queue (a .txt or a multi-link message). */
+  queueMaxLinks: 25,
+
+  // --- the 2 GB path (optional, off by default) ----------------------------
+  //  MTProto cannot run in an isolate. If you run the Python worker
+  //  (`app/`, see docs/MTProto_2GB.md) with MT_API_ID / MT_API_HASH /
+  //  RELAY_SECRET, put its base URL here and files above the isolate ceiling are
+  //  uploaded by the worker over MTProto instead of being refused.
+  //    relayUrl: "https://your-worker.onrender.com"
+  //  Empty = stay honest and refuse big files.
+  relayUrl: "",
+  relaySecret: "",
+  /** The worker's own MTProto ceiling in MB (max 2000). */
+  relayMaxMb: 2000,
+
   /** Give up watching after this many checks (45 s * 12 = 9 minutes). */
   watchMaxChecks: 12,
 

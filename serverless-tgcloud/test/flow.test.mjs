@@ -200,6 +200,8 @@ test("small files go out by URL — no bytes touch the isolate", async () => {
 
 test("mid-sized files are streamed through the isolate and uploaded", async () => {
   setup({ size: 24 * MB });
+  const { config } = await import("../tgcloud/lib/config.js");
+  config.progressStyle = "gif"; // exercise the GIF caption path explicitly
   await tapAndDeliver(0);
 
   assert.equal(stub.world.files.length, 1);
@@ -215,6 +217,7 @@ test("mid-sized files are streamed through the isolate and uploaded", async () =
     calls("editMessageCaption").length > 0,
     "progress is written to the photo/GIF caption, not a second message",
   );
+  config.progressStyle = "auto";
 });
 
 test("files above the ceiling are refused with numbers, not stack traces", async () => {
@@ -557,6 +560,8 @@ test("a runtime without rich messages still gets the same card, in plain HTML", 
 
 test("the ETA GIF carries the live card in its caption and replaces the photo card", async () => {
   setup({ size: 5 * MB });
+  const { config } = await import("../tgcloud/lib/config.js");
+  config.progressStyle = "gif";
   await tapAndDeliver(0);
 
   const gif = lastCall("sendAnimation");
@@ -573,6 +578,7 @@ test("the ETA GIF carries the live card in its caption and replaces the photo ca
   assert.equal(photo.params.show_caption_above_media, true);
   const deleted = calls("deleteMessage").map((call) => call.params.message_id);
   assert.ok(deleted.length >= 1, "the previous card is removed when the GIF takes over");
+  config.progressStyle = "auto";
 });
 
 test("the watchdog stays silent while the job beats, and speaks when it stops", async () => {
@@ -688,4 +694,275 @@ test("with every engine dead the user gets a plain answer and the owner gets the
     config.typetubeKeyAlt = "";
     config.typetubeBaseAlt = "";
   }
+});
+
+// ---------------------------------------------------------------------------
+// Everything else a downloader needs: any file type, several links at once,
+// Google Drive, and a widget that draws the progress bar inside the bubble.
+// ---------------------------------------------------------------------------
+
+test("zip/pdf/image links are delivered as documents and photos", async () => {
+  const { normalise, buildChoices, defaultChoice, classify } = await import("../tgcloud/lib/media.js");
+
+  const media = normalise({
+    platform: "Drive",
+    title: "bundle",
+    documents: [
+      { url: "https://cdn.test/bundle.zip", mimeType: "application/zip", filename: "bundle.zip" },
+      { url: "https://cdn.test/pic.jpg", mimeType: "image/jpeg", filename: "pic.jpg" },
+    ],
+  });
+  assert.equal(media.documents.length, 2);
+  const choices = buildChoices(media, {});
+  assert.deepEqual(
+    choices.map((choice) => choice.kind),
+    ["document", "image"],
+  );
+  assert.match(choices[0].label, /bundle\.zip/);
+  assert.equal(classify({ mimeType: "image/webp" }), "image");
+  assert.equal(classify({ filename: "x.7z" }), "document");
+  assert.equal(defaultChoice(choices).kind, "document");
+
+  // a photo link stays a photo, a big one becomes a document
+  setup({ size: 1 * MB });
+  stub.world.config.resolveBody = {
+    ok: true,
+    data: {
+      platform: "Web",
+      title: "shot",
+      documents: [{ url: "https://cdn.test/shot.jpg", mimeType: "image/jpeg", filename: "shot.jpg" }],
+    },
+  };
+  stub.world.config.cdn["https://cdn.test/shot.jpg"] = { size: 1 * MB };
+  await tapAndDeliver(0);
+  const photo = lastCall("sendPhoto");
+  assert.equal(photo.photo, "https://cdn.test/shot.jpg");
+  assert.match(photo.caption, /shot/);
+});
+
+test("a Google Drive link becomes a direct download without the resolver", async () => {
+  const { isGoogleDrive, parseDriveUrl, resolveDrive } = await import("../tgcloud/lib/googledrive.js");
+
+  assert.equal(isGoogleDrive("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing"), true);
+  assert.equal(isGoogleDrive("https://youtube.com/watch?v=1"), false);
+  assert.deepEqual(parseDriveUrl("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view"), {
+    id: "1AbCdEfGhIjKlMnOp",
+    product: null,
+    kind: "file",
+  });
+  assert.equal(parseDriveUrl("https://drive.google.com/drive/folders/1AbCdEfGhIjK").kind, "folder");
+
+  setup();
+  const result = await resolveDrive("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view");
+  assert.equal(result.ok, true);
+  assert.match(result.data.documents[0].url, /^https:\/\/drive\.usercontent\.google\.com\/download\?id=1AbCdEfGhIjKlMnOp/);
+  assert.equal(result.data.platform, "Google Drive");
+
+  // Docs/Sheets/Slides are exported by Google itself
+  const docs = await resolveDrive("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjK/edit");
+  assert.match(docs.data.documents[0].url, /export\?format=xlsx/);
+});
+
+test("a Drive file is streamed, never handed to Telegram", async () => {
+  setup();
+  const drive = "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOp&export=download";
+  stub.world.config.resolveBody = {
+    ok: true,
+    data: {
+      platform: "Google Drive",
+      title: "notes",
+      documents: [{ url: drive, mimeType: "application/pdf", filename: "notes.pdf" }],
+    },
+  };
+  stub.world.config.cdn[drive] = { size: 4 * MB };
+
+  await tapAndDeliver(0);
+  const sent = lastCall("sendDocument");
+  assert.ok(sent, "documents go out with sendDocument");
+  assert.equal(typeof sent.document, "object", "uploaded as bytes");
+  assert.equal(stub.world.files[0].filename, "notes.pdf");
+});
+
+test("several links in one message become a serial queue", async () => {
+  const { readQueue, queueStats } = await import("../tgcloud/lib/queue.js");
+  setup({ size: 3 * MB });
+
+  await messageHandler(
+    {
+      chat: { id: 42 },
+      from: { id: 7 },
+      text: "https://www.youtube.com/watch?v=aaa and https://www.youtube.com/watch?v=bbb plus https://cdn.test/x.mp4",
+    },
+    {},
+  );
+
+  const queue = await readQueue(42);
+  assert.equal(queue.items.length, 3, "all three links are queued");
+  assert.equal(queue.state, "running");
+  const card = lastCall("sendMessage");
+  assert.match(card.text, /Queued 3 links/);
+  const buttons = card.reply_markup.inline_keyboard.flat();
+  assert.ok(buttons.some((button) => button.callback_data === "h:qcancel" && button.style === "danger"));
+  assert.equal(stub.world.tasks.at(-1).name, "queue_run", "the walker is scheduled");
+});
+
+test("/cancel stops between files and /continue resumes them", async () => {
+  const { readQueue, queueStats, cancelQueue } = await import("../tgcloud/lib/queue.js");
+  setup({ size: 3 * MB });
+  await messageHandler(
+    { chat: { id: 42 }, from: { id: 7 }, text: "https://a.test/1 https://a.test/2 https://a.test/3" },
+    {},
+  );
+
+  await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text: "/cancel" }, {});
+  const cancelled = await readQueue(42);
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(queueStats(cancelled).skipped, 3, "nothing new will start");
+  assert.match(lastCall("sendMessage").text, /Queue/);
+
+  await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text: "/continue" }, {});
+  const resumed = await readQueue(42);
+  assert.equal(resumed.state, "running");
+  assert.equal(queueStats(resumed).pending, 3, "the skipped items are back in play");
+  assert.equal(stub.world.tasks.at(-1).name, "queue_run");
+});
+
+test("the queue walks one file at a time and delivers each one", async () => {
+  const { readQueue } = await import("../tgcloud/lib/queue.js");
+  const queueRun = (await import("../tgcloud/tasks/queue_run.js")).default;
+  setup({ size: 3 * MB });
+
+  await messageHandler(
+    { chat: { id: 42 }, from: { id: 7 }, text: "https://www.youtube.com/watch?v=aaa\nhttps://www.youtube.com/watch?v=bbb" },
+    {},
+  );
+
+  // first item
+  await queueRun({ chatId: 42 }, {});
+  const firstDeliver = stub.world.tasks.filter((task) => task.name === "deliver").at(-1);
+  assert.equal(firstDeliver.input.queue, true);
+  assert.equal(firstDeliver.input.queueIndex, 0);
+  assert.equal(firstDeliver.input.choice.kind, "video", "the queue picks the best real format");
+
+  await deliverTask(firstDeliver.input, {});
+  const nextRun = stub.world.tasks.filter((task) => task.name === "queue_run").at(-1);
+  assert.ok(nextRun, "the next item starts only after the file arrived");
+
+  // second item
+  await queueRun({ chatId: 42 }, {});
+  const secondDeliver = stub.world.tasks.filter((task) => task.name === "deliver").at(-1);
+  assert.equal(secondDeliver.input.queueIndex, 1);
+
+  const queue = await readQueue(42);
+  assert.equal(queue.items[0].status, "done");
+  assert.equal(queue.items[1].status, "active");
+});
+
+test("a .txt of links is read from the uploaded file", async () => {
+  const { readQueue } = await import("../tgcloud/lib/queue.js");
+  setup();
+  stub.world.config.fileContent = "https://www.youtube.com/watch?v=aaa\nhttps://www.youtube.com/watch?v=bbb\n";
+
+  await messageHandler(
+    {
+      chat: { id: 42 },
+      from: { id: 7 },
+      document: { file_id: "FILE123", file_name: "links.txt", mime_type: "text/plain" },
+    },
+    {},
+  );
+
+  const queue = await readQueue(42);
+  assert.equal(queue.items.length, 2, "both links from the file are queued");
+  assert.deepEqual(
+    queue.items.map((item) => item.url),
+    ["https://www.youtube.com/watch?v=aaa", "https://www.youtube.com/watch?v=bbb"],
+  );
+});
+
+test("the progress widget draws the bar inside the bubble", async () => {
+  const { progressWidgetHtml, widgetData } = await import("../tgcloud/lib/widget.js");
+  setup({ size: 24 * MB });
+
+  await tapAndDeliver(0);
+
+  const widget = calls("sendWidget").at(-1);
+  assert.ok(widget, "sendWidget is the first choice for progress");
+  assert.match(widget.params.html, /TelegramWidget/);
+  assert.match(widget.params.html, /chatDataChanged/);
+  assert.ok(widget.params.html.length < 4096, "the HTML must fit the widget limit");
+  assert.ok(Buffer.byteLength(widget.params.html, "utf8") <= 32768);
+  assert.ok(widget.params.height >= 50 && widget.params.height <= 600);
+  const initial = JSON.parse(widget.params.chat_data);
+  assert.match(initial.h, /Preparing/);
+
+  const updates = calls("editMessageWidgetData");
+  assert.ok(updates.length >= 1, "progress moves by editing widget data, not a caption");
+  assert.ok(updates.some((call) => JSON.parse(call.params.chat_data).p > 0), "the bar actually moves");
+  assert.ok(updates.every((call) => Buffer.byteLength(call.params.chat_data, "utf8") <= 1024));
+
+  assert.equal(calls("sendAnimation").length, 0, "the GIF is not used when a widget works");
+
+  // the JSON the widget parses stays small and well-formed
+  assert.equal(JSON.parse(widgetData({ head: "x".repeat(100), title: "t" })).h.length, 40);
+});
+
+test("without widgets the card falls back to the thumbnail photo", async () => {
+  setup({ size: 5 * MB });
+  stub.world.config.widgetFails = true;
+
+  await tapAndDeliver(0);
+  assert.equal(calls("sendWidget").length, 1, "the widget was tried first");
+  assert.ok(calls("sendPhoto").at(-1), "and the photo card took over");
+  assert.ok(lastCall("sendVideo"), "the file still arrived");
+});
+
+test("above the isolate ceiling the file is handed to the 2 GB relay", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  setup({ size: 400 * MB });
+  config.relayUrl = "https://worker.test";
+  config.relaySecret = "s3cret";
+  try {
+    await tapAndDeliver(0);
+
+    const posted = stub.world.http.filter((call) => String(call.url).includes("/relay"));
+    assert.equal(posted.length, 1, "one HTTP call, no sockets: the only way out of an isolate");
+    assert.equal(posted[0].method, "POST");
+    assert.equal(posted[0].headers["x-relay-secret"], "s3cret");
+
+    const note = calls("sendMessage").filter((call) => call.params.chat_id === 42).at(-1);
+    assert.match(note.params.text, /2 GB relay/);
+    assert.match(note.params.text, /2000 MB/);
+    assert.equal(calls("sendVideo").length, 0, "the isolate never tried to carry 400 MB");
+  } finally {
+    config.relayUrl = "";
+    config.relaySecret = "";
+  }
+});
+
+test("a relay that refuses falls back to the honest size refusal", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  setup({ size: 400 * MB });
+  stub.world.config.relay = { status: 403, body: { ok: false, error: "forbidden" } };
+  config.relayUrl = "https://worker.test";
+  try {
+    await tapAndDeliver(0);
+    const text = lastCardText();
+    assert.match(text, /400\.0 MB/);
+    assert.match(text, /28 MB limit/);
+    const owner = calls("sendMessage").find((call) => call.params.chat_id === config.ownerId);
+    assert.match(owner.params.text, /Relay refused/);
+  } finally {
+    config.relayUrl = "";
+    config.relaySecret = "";
+  }
+});
+
+test("without a relay the 2 GB promise is never made", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  assert.equal(config.relayUrl, "", "the relay stays off unless the owner configures it");
+  setup({ size: 400 * MB });
+  await tapAndDeliver(0);
+  assert.equal(stub.world.http.filter((call) => String(call.url).includes("/relay")).length, 0);
+  assert.match(lastCardText(), /28 MB limit/);
 });

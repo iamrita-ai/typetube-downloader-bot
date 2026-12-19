@@ -96,13 +96,125 @@ export function infoKeyboard() {
   };
 }
 
+
+/** Panel ids for the queue card (handled by callback_query before PANELS). */
+export const QUEUE_ACTIONS = Object.freeze({
+  pause: "qpause",
+  cancel: "qcancel",
+  resume: "qcontinue",
+  drop: "qdrop",
+});
+
+/**
+ * The keyboard on the queue card. Green = go, blue = hold, red = stop.
+ * @param {string} state "running" | "paused" | "cancelled" | "done"
+ * @returns {{inline_keyboard: any[][]}}
+ */
+export function queueKeyboard(state) {
+  if (state === "running") {
+    return {
+      inline_keyboard: [
+        [
+          btn({ text: "⏸ Pause", data: panelButtonData(QUEUE_ACTIONS.pause), style: "primary" }),
+          btn({ text: "✖ Cancel", data: panelButtonData(QUEUE_ACTIONS.cancel), style: "danger" }),
+        ],
+      ],
+    };
+  }
+  return {
+    inline_keyboard: [
+      [
+        btn({ text: "▶️ Continue", data: panelButtonData(QUEUE_ACTIONS.resume), style: "success" }),
+        btn({ text: "🗑 Drop", data: panelButtonData(QUEUE_ACTIONS.drop), style: "danger" }),
+      ],
+    ],
+  };
+}
+
+/**
+ * The live queue card.
+ * @param {any} queue
+ * @param {{total: number, done: number, pending: number, failed: number, skipped: number,
+ *          active: number, position: number}} stats
+ * @param {{title?: string, url?: string, error?: string}|null} [nowItem]
+ * @returns {string} HTML
+ */
+export function queueCardText(queue, stats, nowItem = null) {
+  const icon = queue.state === "running" ? "📚" : queue.state === "cancelled" ? "⏹" : "✅";
+  const filled = stats.total ? Math.round((stats.done / stats.total) * 10) : 0;
+  const bar = "▰".repeat(filled) + "▱".repeat(Math.max(0, 10 - filled));
+  const lines = [
+    `${icon} <b>Queue</b> · ${stats.done} of ${stats.total}`,
+    `${bar} ${stats.total ? Math.floor((stats.done / stats.total) * 100) : 0}%`,
+    `✅ ${stats.done} done · ⏳ ${stats.pending + stats.active} left` +
+      (stats.failed ? ` · ❌ ${stats.failed} failed` : "") +
+      (stats.skipped ? ` · ⏭ ${stats.skipped} skipped` : ""),
+  ];
+  if (nowItem) {
+    const title = String(nowItem.title ?? "").trim() || shorten(String(nowItem.url ?? ""), 48);
+    const state = nowItem.status === "active" ? "⬇️ now" : nowItem.status === "failed" ? "❌ failed" : "•";
+    lines.push(`${state}: <i>${escapeHtml(shorten(title, 60))}</i>`);
+  }
+  if (queue.state === "cancelled") {
+    lines.push("", "<i>Stopped between files. /continue resumes, /cancel again drops the rest.</i>");
+  } else if (queue.state === "done") {
+    lines.push("", "<i>All done. Send more links any time.</i>");
+  } else {
+    lines.push("", "<i>One file at a time — /cancel stops after the current one.</i>");
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The card that appears when several links (or a .txt) arrive at once.
+ * @param {number} count
+ * @param {number} [skipped] links that did not fit in the cap
+ * @returns {string}
+ */
+export function queueStartText(count, skipped = 0) {
+  const lines = [
+    `📚 <b>Queued ${count} link${count === 1 ? "" : "s"}</b>`,
+    "",
+    "They download one after another, so nothing collides and the chat stays readable.",
+    "`/cancel` stops after the current file · `/continue` resumes · `/queue` shows progress.".replace(/`/g, ""),
+  ];
+  if (skipped > 0) lines.push("", `<i>${skipped} more were ignored (the cap is in config.js).</i>`);
+  return lines.join("\n");
+}
+
+/**
+ * Queue stats as plain text, for /queue.
+ * @param {any} queue
+ * @param {any} stats
+ * @returns {string}
+ */
+export function queueStatusText(queue, stats) {
+  const rows = queue.items
+    .slice(0, 15)
+    .map((item, index) => {
+      const mark =
+        item.status === "done" ? "✅" : item.status === "failed" ? "❌" : item.status === "skipped" ? "⏭" : item.status === "active" ? "⬇️" : "•";
+      const name = shorten(String(item.title ?? item.url ?? ""), 44);
+      return `${mark} ${index + 1}. ${escapeHtml(name)}`;
+    })
+    .join("\n");
+  return [
+    `<b>Queue</b> · state: ${queue.state}`,
+    `✅ ${stats.done} done · ⏳ ${stats.pending + stats.active} left · ❌ ${stats.failed} failed`,
+    "",
+    rows || "<i>empty</i>",
+  ].join("\n");
+}
+
 /** @returns {string} caption used with the start picture */
 export function welcomeText() {
   return [
     "<b>TypeTube Downloader</b>",
     "<i>video &amp; audio, straight into the chat</i>",
     RULE,
-    "Send me a link from <b>YouTube, Instagram, TikTok, X, SoundCloud, Spotify, JioSaavn, Facebook</b> and 10+ more.",
+    "Send me a link from <b>YouTube, Instagram, TikTok, X, SoundCloud, Spotify, JioSaavn, Facebook, Google Drive</b> and 10+ more.",
+    "",
+    "Video, audio, images and plain files (zip, pdf, apk…) all work. Several links at once become a queue.",
     "",
     "I show the formats that really exist — you tap one, the file arrives with a live card: MB done / total, speed and ETA.",
     "",
@@ -117,7 +229,10 @@ export function welcomeRich() {
     "<p><i>video &amp; audio, straight into the chat</i></p>",
     "<hr/>",
     "<p>Send me a link from <b>YouTube</b>, <b>Instagram</b>, <b>TikTok</b>, <b>X</b>, " +
-      "<b>SoundCloud</b>, <b>Spotify</b>, <b>JioSaavn</b>, <b>Facebook</b> and 10+ more.</p>",
+      "<b>SoundCloud</b>, <b>Spotify</b>, <b>JioSaavn</b>, <b>Facebook</b>, " +
+      "<b>Google Drive</b> and 10+ more.</p>",
+    "<p>Video, audio, images and plain files (zip, pdf, apk…) all arrive — " +
+      "and several links at once become a queue.</p>",
     "<blockquote>I list only the formats the source really has — nothing is invented. " +
       "Tap one and the file arrives with a live card: MB done / total, speed and ETA.</blockquote>",
     "<p>Pick a button below to get started.</p>",
@@ -129,14 +244,17 @@ export function helpText() {
   return [
     "<b>How it works</b>",
     RULE,
-    "<b>1.</b> Send a link — one link at a time.",
-    "<b>2.</b> Pick a format: 🎬 video quality or 🎵 audio.",
-    "<b>3.</b> Watch the card — it updates itself while the file moves.",
+    "<b>1.</b> Send a link, or several at once — they become a queue.",
+    "<b>2.</b> Pick a format: 🎬 video, 🎵 audio, 🖼 image or 📄 file. Or drop a .txt of links.",
+    "<b>3.</b> Watch the card — it updates itself, and a stuck file says so.",
     "",
     "<b>Commands</b>",
     "/start — menu",
     "/help — this page",
     "/limits — size ceilings",
+    "/queue — what is left in your queue",
+    "/cancel — stop the queue after the current file",
+    "/continue — resume it",
     "/id — your Telegram id",
     "/about — what this bot is",
     "",
@@ -156,6 +274,9 @@ export function helpRich() {
     "<tr><th>command</th><th>what it does</th></tr>",
     "<tr><td>/start</td><td>menu</td></tr>",
     "<tr><td>/limits</td><td>size ceilings</td></tr>",
+    "<tr><td>/queue</td><td>what is left in your queue</td></tr>",
+    "<tr><td>/cancel</td><td>stop after the current file</td></tr>",
+    "<tr><td>/continue</td><td>resume a stopped queue</td></tr>",
     "<tr><td>/id</td><td>your Telegram id</td></tr>",
     "<tr><td>/about</td><td>what this bot is</td></tr>",
     "</table>",

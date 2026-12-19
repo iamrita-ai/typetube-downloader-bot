@@ -17,6 +17,9 @@ export const world = {
     richFails: false,
     resolveByHost: {},
     sendPhotoFails: false,
+    widgetFails: false,
+    fileContent: null,
+    relay: null,
   },
 };
 
@@ -34,6 +37,9 @@ export function reset(overrides = {}) {
     richFails: false,
     resolveByHost: {},
     sendPhotoFails: false,
+    widgetFails: false,
+    fileContent: null,
+    relay: null,
     ...overrides,
   });
   globalThis.__TT_STUB__ = world;
@@ -84,14 +90,23 @@ function callBotApi(method, params) {
       throw new BotApiError(method, failure.code, failure.description, failure.parameters);
     }
   }
+  if (method === "sendWidget" && world.config.widgetFails) {
+    throw new BotApiError(method, 400, "Bad Request: widgets are not available");
+  }
   if (method === "sendRichMessage" && world.config.richFails) {
     throw new BotApiError(method, 400, "Bad Request: rich messages are not supported");
   }
   if (method === "sendPhoto" && world.config.sendPhotoFails) {
     throw new BotApiError(method, 400, "Bad Request: wrong file identifier/HTTP URL specified");
   }
+  if (method === "getFileContent") return world.config.fileContent ?? "";
   if (method === "deleteMessage" || method === "answerCallbackQuery") return true;
-  if (method === "editMessageReplyMarkup" || method === "editMessageCaption" || method === "editMessageText") {
+  if (
+    method === "editMessageReplyMarkup" ||
+    method === "editMessageCaption" ||
+    method === "editMessageText" ||
+    method === "editMessageWidgetData"
+  ) {
     return true;
   }
   return { message_id: (messageIdCursor += 1), chat: { id: params?.chat_id } };
@@ -158,6 +173,15 @@ class Response {
 export async function fetch(url, init = {}) {
   const method = String(init?.method ?? "GET").toUpperCase();
   world.http.push({ url, method, headers: init?.headers ?? {} });
+
+  if (String(url).includes("/relay")) {
+    const relay = world.config.relay ?? { status: 202, body: { ok: true, max_mb: 2000 } };
+    return new Response({
+      status: relay.status ?? 202,
+      headers: { "content-type": "application/json" },
+      body: relay.body ?? { ok: true },
+    });
+  }
 
   if (url.includes("/resolve") || url.includes("/auth/token")) {
     const cfg = world.config;

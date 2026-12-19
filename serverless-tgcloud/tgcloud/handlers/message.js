@@ -8,6 +8,7 @@ import { api, tasks } from "sdk";
 import { config } from "../lib/config.js";
 import {
   PANELS,
+  aboutRich,
   aboutText,
   choicesKeyboard,
   helpText,
@@ -16,6 +17,10 @@ import {
   mainKeyboard,
   panelRich,
   panelText,
+  queueCardText,
+  queueKeyboard,
+  queueStartText,
+  queueStatusText,
   resolveRich,
   resolveText,
   welcomeRich,
@@ -26,7 +31,18 @@ import { loadAudience, rememberUser } from "../lib/audience.js";
 import { syncMenu } from "../lib/menu.js";
 import { buildChoices, normalise } from "../lib/media.js";
 import { escapeHtml, shorten } from "../lib/format.js";
-import { sendRich } from "../lib/rich.js";
+import { safeCall, sendRich } from "../lib/rich.js";
+import {
+  cancelQueue,
+  createQueue,
+  parseLinks,
+  queueStats,
+  readQueue,
+  resumeQueue,
+  saveQueue,
+} from "../lib/queue.js";
+import { isGoogleDrive, resolveDrive } from "../lib/googledrive.js";
+import { asBytes } from "../lib/bytes.js";
 import { allowRequest, newId, saveSelection } from "../lib/state.js";
 import { resolveMedia, selfCheck } from "../lib/typetube.js";
 
@@ -109,6 +125,54 @@ export default async function handler(message, ctx) {
     return { handled: "broadcast" };
   }
 
+  // --- queue controls ---------------------------------------------------
+  if (text === "/cancel" || text === "/stop") {
+    const cancelled = await cancelQueue(chatId);
+    if (!cancelled) {
+      await api.sendMessage({ chat_id: chatId, text: "There is no queue to cancel here." });
+      return { handled: "cancel-empty" };
+    }
+    await api.sendMessage({
+      chat_id: chatId,
+      text: queueCardText(cancelled, queueStats(cancelled), null),
+      parse_mode: "HTML",
+      reply_markup: queueKeyboard(cancelled.state),
+    });
+    return { handled: "queue-cancel", skipped: queueStats(cancelled).skipped };
+  }
+
+  if (text === "/continue" || text === "/resume") {
+    const resumed = await resumeQueue(chatId);
+    if (!resumed) {
+      await api.sendMessage({ chat_id: chatId, text: "There is no queue to continue here." });
+      return { handled: "continue-empty" };
+    }
+    await api.sendMessage({
+      chat_id: chatId,
+      text: queueCardText(resumed, queueStats(resumed), null),
+      parse_mode: "HTML",
+      reply_markup: queueKeyboard(resumed.state),
+    });
+    await tasks.enqueue("queue_run", { chatId }).catch(() => {});
+    return { handled: "queue-continue" };
+  }
+
+  if (text === "/queue") {
+    const queue = await readQueue(chatId);
+    if (!queue) {
+      await api.sendMessage({ chat_id: chatId, text: "No queue here yet. Send me two or more links." });
+      return { handled: "queue-empty" };
+    }
+    await api.sendMessage({
+      chat_id: chatId,
+      text: queueStatusText(queue, queueStats(queue)),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      ...(queue.state === "done" ? {} : { reply_markup: queueKeyboard(queue.state) }),
+    });
+    return { handled: "queue-status" };
+  }
+
   if (text === "/help" || text === "/about" || text === "/limits") {
     const panel = text === "/about" ? PANELS.about : text === "/limits" ? PANELS.limits : PANELS.help;
     await sendRich({
@@ -148,16 +212,49 @@ export default async function handler(message, ctx) {
 
   if (text === "/diag") {
     if (!isOwner(userId)) return { skipped: "owner only" };
+    const { relayConfigured, relayMaxMb } = await import("../lib/relay.js");
+    const relayLine = relayConfigured()
+      ? `relay: on — up to ${relayMaxMb()} MB over MTProto`
+      : "relay: off — large files are refused honestly";
     await api.sendMessage({
       chat_id: chatId,
-      text: await selfCheck("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+      text: `${await selfCheck("https://www.youtube.com/watch?v=dQw4w9WgXcQ")}\n${relayLine}`,
       parse_mode: "HTML",
       disable_web_page_preview: true,
     });
     return { handled: "diag" };
   }
 
+  // --- a .txt (or .csv) full of links -----------------------------------
+  if (message?.document) {
+    const links = await linksFromDocument(message.document);
+    if (links === null) {
+      await api.sendMessage({
+        chat_id: chatId,
+        text:
+          "📄 I can read a <b>.txt</b> file of links, but this file is not text.\n" +
+          "Paste the links in a message instead.",
+        parse_mode: "HTML",
+      });
+      return { handled: "bad-file" };
+    }
+    if (links.length === 0) {
+      await api.sendMessage({ chat_id: chatId, text: "📄 That file had no links in it." });
+      return { handled: "file-no-links" };
+    }
+    return startQueue(chatId, userId, links);
+  }
+
   // --- media links --------------------------------------------------------
+  const found = parseLinks(text, 200);
+  if (found.length > 1) {
+    if (!(await allowRequest(userId, config.userCooldownS))) {
+      await api.sendMessage({ chat_id: chatId, text: "⏳ One batch at a time — a few seconds please." });
+      return { handled: "throttled" };
+    }
+    return startQueue(chatId, userId, found);
+  }
+
   const match = URL_PATTERN.exec(text);
   if (!match) {
     await sendRich({
@@ -180,7 +277,7 @@ export default async function handler(message, ctx) {
     .sendMessage({ chat_id: chatId, text: "🔍 Reading the link…" })
     .catch(() => null);
 
-  const result = await resolveMedia(url);
+  const result = isGoogleDrive(url) ? await resolveDrive(url) : await resolveMedia(url);
   if (!result.ok) {
     if (reading?.message_id) {
       await api.deleteMessage({ chat_id: chatId, message_id: reading.message_id }).catch(() => {});
@@ -188,7 +285,9 @@ export default async function handler(message, ctx) {
     const friendly =
       result.code === "NO_KEY"
         ? "⚙️ Downloads are not configured on this bot yet. The owner has been notified."
-        : "😕 I could not read that link — it may be private, region-locked, or not supported.";
+        : result.code === "DRIVE_FOLDER"
+          ? "📁 Google Drive folders cannot be downloaded — open one file and share its link."
+          : "😕 I could not read that link — it may be private, region-locked, or not supported.";
     await api.sendMessage({ chat_id: chatId, text: friendly, reply_markup: mainKeyboard(isOwner(userId)) });
     await alertOwner(
       `❌ <b>Resolve failed</b>\nengines: ${escapeHtml(String(result.tried?.map((step) => `${step.engine}=${step.code}`).join(", ")) || "none")}\n` +
@@ -240,6 +339,68 @@ export default async function handler(message, ctx) {
   });
 
   return { resolved: true, choices: choices.length, platform: media.platform, engine: result.engine };
+}
+
+/**
+ * Turn a list of links into a serial queue and start it.
+ * @param {number} chatId
+ * @param {number|undefined} userId
+ * @param {string[]} links
+ * @returns {Promise<object>}
+ */
+async function startQueue(chatId, userId, links) {
+  const queue = await createQueue(chatId, links);
+  queue.userId = userId ?? null;
+  const skipped = Math.max(0, links.length - queue.items.length);
+  const sent = await api
+    .sendMessage({
+      chat_id: chatId,
+      text: queueStartText(queue.items.length, skipped),
+      parse_mode: "HTML",
+      reply_markup: queueKeyboard("running"),
+    })
+    .catch(() => null);
+  queue.cardId = sent?.message_id ?? null;
+  await saveQueue(queue);
+  await tasks.enqueue("queue_run", { chatId }).catch(() => {});
+  return { handled: "queue", queued: queue.items.length, skipped };
+}
+
+/**
+ * Read the links out of an uploaded text file.
+ * `getFileContent` is the SDK's file download (≤ 20 MB); when the runtime does
+ * not expose it, `null` tells the caller to ask for pasted links instead.
+ * @param {any} document
+ * @returns {Promise<string[]|null>}
+ */
+async function linksFromDocument(document) {
+  const name = String(document.file_name ?? "").toLowerCase();
+  const mime = String(document.mime_type ?? "").toLowerCase();
+  const isText = mime.startsWith("text/") || /\.(txt|csv|list|m3u)$/.test(name);
+  if (!isText) return null;
+
+  const content = await safeCall("getFileContent", { file_id: document.file_id });
+  const text = decodeContent(content);
+  if (text === null) return null;
+  return parseLinks(text, 200);
+}
+
+/**
+ * @param {any} content
+ * @returns {string|null}
+ */
+function decodeContent(content) {
+  if (!content) return null;
+  if (typeof content === "string") return content;
+  try {
+    const bytes = asBytes(content);
+    if (typeof TextDecoder === "function") return new TextDecoder("utf-8").decode(bytes);
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 1) text += String.fromCharCode(bytes[i]);
+    return text;
+  } catch {
+    return null;
+  }
 }
 
 /**

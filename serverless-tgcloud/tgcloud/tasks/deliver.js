@@ -10,6 +10,8 @@ import { decide, needsDirectFetch, tooBigMessage } from "../lib/delivery.js";
 import { infoKeyboard, retryKeyboard } from "../lib/cards.js";
 import { duration as fmtDuration, escapeHtml, eta, shorten } from "../lib/format.js";
 import { finishJob, startJob } from "../lib/jobs.js";
+import { patchItem, readQueue } from "../lib/queue.js";
+import { relayConfigured, relayMaxMb, relayUpload } from "../lib/relay.js";
 import { alertOwner, outcomeLine } from "../lib/owner.js";
 import { DeliveryError, sendByBytes, sendByUrl } from "../lib/send.js";
 import {
@@ -29,7 +31,9 @@ export default async function deliver(input) {
   const title = String(input?.title ?? "media");
   const choice = input?.choice ?? {};
   const attempt = Number(input?.attempt ?? 0);
-  const kind = choice.kind === "audio" ? "audio" : "video";
+  const kind = ["audio", "image", "document"].includes(choice.kind) ? choice.kind : "video";
+  // The ETA animations are for video/audio; a zip has nothing to animate.
+  const withGif = kind === "video" || kind === "audio";
   const limits = {
     urlMaxMb: Number(input?.limits?.urlMaxMb) || config.urlDeliveryMaxMb,
     bufferMaxMb: Number(input?.limits?.bufferMaxMb) || config.bufferMaxMb,
@@ -48,6 +52,8 @@ export default async function deliver(input) {
       kind,
       selectionId: input?.selectionId ?? "",
       index: Number.isFinite(input?.index) ? input.index : 0,
+      queue: Boolean(input?.queue),
+      queueIndex: Number.isFinite(input?.queueIndex) ? input.queueIndex : null,
     }));
 
   // One watchdog per job: it is the answer to "did it fail or is it still going?"
@@ -83,16 +89,23 @@ export default async function deliver(input) {
     });
 
     if (plan.mode === "too_big") {
+      // Too big for the isolate — but MTProto (via the worker) can carry 2000 MB.
+      if (await sendViaRelay(surface, jobId, input, size, kind, caption)) {
+        await advanceQueue(input, "done");
+        return;
+      }
       await tooBig(surface, jobId, size, kind, limits);
+      await advanceQueue(input, "failed");
       return;
     }
 
     // ---- route 1: Telegram fetches the URL itself ------------------------
     if (plan.mode === "url") {
       await renderSurface(surface, { stage: "download", done: 0, total: size ?? 0, force: true });
-      await attachGif(surface, gifFor("download"), { stage: "download", done: 0, total: size ?? 0 });
+      if (withGif) await attachGif(surface, gifFor("download"), { stage: "download", done: 0, total: size ?? 0 });
       try {
         await sendByUrl({
+          size,
           chatId,
           choice,
           title,
@@ -105,6 +118,7 @@ export default async function deliver(input) {
         await closeSurface(surface);
         await dropOfferCard(input?.messageId, surface.messageId);
         await finishJob(jobId, "done");
+        await advanceQueue(input, "done");
         return;
       } catch (error) {
         const failure = error instanceof DeliveryError ? error : new DeliveryError("failed", String(error));
@@ -127,7 +141,7 @@ export default async function deliver(input) {
 
     // ---- route 2: stream it through the isolate --------------------------
     await renderSurface(surface, { stage: "download", done: 0, total: size ?? 0, force: true });
-    await attachGif(surface, gifFor("download"), { stage: "download", done: 0, total: size ?? 0 });
+    if (withGif) await attachGif(surface, gifFor("download"), { stage: "download", done: 0, total: size ?? 0 });
 
     let gifSwapped = false;
     await sendByBytes({
@@ -143,7 +157,7 @@ export default async function deliver(input) {
       onProgress: async (state) => {
         if (state.stage === "upload" && !gifSwapped) {
           gifSwapped = true;
-          await swapGif(surface, gifFor("upload"), { stage: "upload", done: 0, total: size ?? 0 });
+          if (withGif) await swapGif(surface, gifFor("upload"), { stage: "upload", done: 0, total: size ?? 0 });
         }
         await renderSurface(surface, { stage: state.stage ?? "download", done: state.done, total: state.total });
       },
@@ -152,12 +166,18 @@ export default async function deliver(input) {
     await closeSurface(surface);
     await dropOfferCard(input?.messageId, surface.messageId);
     await finishJob(jobId, "done");
+    await advanceQueue(input, "done");
     return;
   } catch (error) {
     const failure = error instanceof DeliveryError ? error : new DeliveryError("failed", String(error));
 
     if (failure.kind === "too_big") {
+      if (await sendViaRelay(surface, jobId, input, null, kind, caption)) {
+        await advanceQueue(input, "done");
+        return;
+      }
       await tooBig(surface, jobId, null, kind, limits);
+      await advanceQueue(input, "failed");
       return;
     }
 
@@ -188,6 +208,7 @@ export default async function deliver(input) {
       ].join("\n"),
       retryable ? retryKeyboard(input.selectionId, Number(input?.index) || 0) : infoKeyboard(),
     );
+    await advanceQueue(input, "failed");
     await alertOwner(
       "❌ <b>Delivery failed</b>\n" +
         outcomeLine({
@@ -199,6 +220,22 @@ export default async function deliver(input) {
         `\nengine: typetube-rest (${kind})\nurl: ${escapeHtml(shorten(choice.url, 120))}`,
     );
   }
+}
+
+/**
+ * A queued item finished: record it and let tasks/queue_run.js take the next one.
+ * A queue that stops here would be worse than no queue at all.
+ * @param {any} input
+ * @param {"done"|"failed"} status
+ * @returns {Promise<void>}
+ */
+async function advanceQueue(input, status) {
+  if (!input?.queue || !input?.chatId) return;
+  const queue = await readQueue(input.chatId).catch(() => null);
+  if (!queue) return;
+  const index = Number.isFinite(input.queueIndex) ? input.queueIndex : null;
+  if (index !== null) await patchItem(queue, index, { status }).catch(() => {});
+  await tasks.enqueue("queue_run", { chatId: input.chatId }, { delay: 1 }).catch(() => {});
 }
 
 /**
@@ -224,11 +261,63 @@ function gifFor(stage) {
 }
 
 /**
+ * Ask the worker to upload this file over MTProto (the 2 GB path).
+ * Returns false when no relay is configured or it refuses, so the caller can fall
+ * back to the honest size refusal.
+ * @param {any} surface
+ * @param {string} jobId
+ * @param {any} input
+ * @param {number|null} size
+ * @param {string} kind
+ * @param {string} caption
+ * @returns {Promise<boolean>}
+ */
+async function sendViaRelay(surface, jobId, input, size, kind, caption) {
+  if (!relayConfigured()) return false;
+
+  await renderSurface(surface, { stage: "upload", done: 0, total: size ?? 0, force: true });
+  const relayed = await relayUpload({
+    chatId: input.chatId,
+    url: input.choice?.url ?? "",
+    caption,
+    kind,
+    filename: input.choice?.filename,
+  });
+
+  if (!relayed.ok) {
+    await alertOwner(
+      `⚠️ <b>Relay refused</b>\nstatus: ${relayed.status ?? "?"}\ndetail: ${escapeHtml(
+        shorten(relayed.error ?? "unknown", 160),
+      )}\nsize: ${size ? `${(size / (1024 * 1024)).toFixed(1)} MB` : "unknown"}`,
+    );
+    return false;
+  }
+
+  await finishJob(jobId, "done", "uploaded over MTProto by the worker");
+  await closeSurface(surface);
+  await api
+    .sendMessage({
+      chat_id: input.chatId,
+      text: `📤 <b>Handed to the 2 GB relay</b>\n<i>${escapeHtml(
+        shorten(input.title ?? "your file", 70),
+      )}</i>\n\nMTProto carries files up to ${relayMaxMb()} MB — the worker is uploading it now, and it will appear in this chat when it is done.`,
+      parse_mode: "HTML",
+    })
+    .catch(() => {});
+  await alertOwner(
+    `📤 <b>Relayed over MTProto</b>\n${escapeHtml(shorten(input.title ?? "file", 90))}\nsize: ${
+      size ? `${(size / (1024 * 1024)).toFixed(1)} MB` : "unknown"
+    }\nkind: ${kind}`,
+  );
+  return true;
+}
+
+/**
  * Explain a size refusal to the user and record it for the owner.
  * @param {any} surface
  * @param {string} jobId
  * @param {number|null} size bytes when known
- * @param {"video"|"audio"} kind
+ * @param {"video"|"audio"|"image"|"document"} kind
  * @param {{bufferMaxMb: number}} limits
  * @returns {Promise<void>}
  */

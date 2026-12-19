@@ -11,6 +11,7 @@ import { workingKeyboard } from "./cards.js";
 import { safeCall } from "./rich.js";
 import { beatJob } from "./jobs.js";
 import { renderCard } from "./progress.js";
+import { sendProgressWidget, updateProgressWidget, widgetData } from "./widget.js";
 
 /**
  * @typedef {object} Surface
@@ -20,11 +21,12 @@ import { renderCard } from "./progress.js";
  * @property {number} durationSeconds
  * @property {string} jobId
  * @property {string} jobLabel
- * @property {"text"|"photo"|"animation"} type
+ * @property {"widget"|"photo"|"animation"|"text"} type
  * @property {number|null} messageId
  * @property {number} startedAt
  * @property {number} lastEditAt
  * @property {number} sizeHint
+ * @property {number} lastPercent
  */
 
 /**
@@ -47,12 +49,37 @@ export async function openSurface(input) {
     startedAt: Date.now(),
     lastEditAt: 0,
     sizeHint: 0,
+    lastPercent: -1,
   };
 
   const caption = cardText(surface, { stage: "preparing" });
   const keyboard = workingKeyboard(surface.jobId, surface.jobLabel);
+  const style = String(config.progressStyle ?? "auto").toLowerCase();
 
-  // 1. thumbnail card — the picture sits above the caption
+  // 1. HTML widget — a real progress bar inside the bubble, no caption churn
+  if (style === "auto" || style === "widget") {
+    const widgetMessageId = await sendProgressWidget({
+      chatId: surface.chatId,
+      data: widgetData({
+        head: headFor(surface.kind, "preparing"),
+        title: surface.title,
+        percent: 0,
+        left: "checking size…",
+        right: "0s",
+      }),
+      caption,
+      keyboard,
+      threadId: input.threadId,
+    }).catch(() => null);
+    if (widgetMessageId) {
+      surface.type = "widget";
+      surface.messageId = widgetMessageId;
+      await remember(surface);
+      return surface;
+    }
+  }
+
+  // 2. thumbnail card — the picture sits above the caption
   const thumb = String(input.thumbnail ?? "");
   if (thumb.startsWith("http")) {
     try {
@@ -74,7 +101,7 @@ export async function openSurface(input) {
     }
   }
 
-  // 2. plain text card — always available
+  // 3. plain text card — always available
   const sent = await api.sendMessage({
     chat_id: surface.chatId,
     text: caption,
@@ -99,7 +126,13 @@ export async function openSurface(input) {
 export async function renderSurface(surface, state) {
   const now = Date.now();
   const interval = Math.max(1, Number(config.progressIntervalS) || 3) * 1000;
-  const shouldDraw = state.force || !surface.lastEditAt || now - surface.lastEditAt >= interval;
+  const total = Number(state.total) || surface.sizeHint || 0;
+  const percent = total > 0 ? Math.floor((Number(state.done) / total) * 100) : 0;
+  // Redraw on the flood-safe clock, and also whenever the bar has genuinely moved
+  // by 10 points — a fast file must not sit at 0% until it is finished.
+  const moved = percent >= surface.lastPercent + 10;
+  const shouldDraw = state.force || !surface.lastEditAt || now - surface.lastEditAt >= interval || moved;
+  if (shouldDraw) surface.lastPercent = percent;
   surface.lastEditAt = now;
 
   // The heartbeat is written even when the edit is skipped: the watchdog asks
@@ -111,6 +144,23 @@ export async function renderSurface(surface, state) {
   }).catch(() => {});
 
   if (!shouldDraw || !surface.messageId) return;
+  if (surface.type === "widget") {
+    const percent = Number(state.total) > 0 ? (Number(state.done) / Number(state.total)) * 100 : 0;
+    const ok = await updateProgressWidget({
+      chatId: surface.chatId,
+      messageId: surface.messageId,
+      data: widgetData({
+        head: headFor(surface.kind, state.stage),
+        title: surface.title,
+        percent,
+        left: footerLeft(state, surface),
+        right: footerRight(state, surface),
+      }),
+    });
+    // A widget that refuses to update still has a caption; keep it truthful.
+    if (!ok) await write(surface, cardText(surface, state));
+    return;
+  }
   await write(surface, cardText(surface, state));
 }
 
@@ -123,7 +173,8 @@ export async function renderSurface(surface, state) {
  * @returns {Promise<boolean>}
  */
 export async function attachGif(surface, fileId, state) {
-  if (!fileId) return false;
+  // A widget already *is* the card: a GIF would be a downgrade.
+  if (!fileId || surface.type === "widget" || config.progressStyle === "widget") return false;
   const caption = cardText(surface, state);
   let sent;
   try {
@@ -200,7 +251,7 @@ export async function closeSurface(surface) {
  * @returns {Promise<void>}
  */
 export async function failSurface(surface, text, keyboard) {
-  if (surface.type === "animation" && surface.messageId) {
+  if ((surface.type === "animation" || surface.type === "widget") && surface.messageId) {
     // A GIF caption cannot carry a button reliably in every client — send text.
     await api.deleteMessage({ chat_id: surface.chatId, message_id: surface.messageId }).catch(() => {});
     surface.messageId = null;
@@ -219,6 +270,48 @@ export async function failSurface(surface, text, keyboard) {
       ...(keyboard ? { reply_markup: keyboard } : {}),
     })
     .catch(() => {});
+}
+
+/**
+ * @param {string} kind
+ * @param {string} stage
+ * @returns {string}
+ */
+function headFor(kind, stage) {
+  const icon = kind === "audio" ? "🎵" : kind === "image" ? "🖼" : kind === "document" ? "📄" : "🎬";
+  if (stage === "upload") return "⬆️ Uploading";
+  if (stage === "download") return "⬇️ Downloading";
+  const what = kind === "document" ? "file" : kind === "image" ? "image" : kind;
+  return `${icon} Preparing ${what}`;
+}
+
+/**
+ * @param {{done?: number, total?: number}} state
+ * @param {Surface} surface
+ * @returns {string}
+ */
+function footerLeft(state, surface) {
+  const done = Number(state.done) || 0;
+  const total = Number(state.total) || surface.sizeHint || 0;
+  if (!total) return done ? `${(done / (1024 * 1024)).toFixed(1)} MB received` : "starting…";
+  return `${(done / (1024 * 1024)).toFixed(1)} / ${(total / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * @param {{done?: number, total?: number}} state
+ * @param {Surface} surface
+ * @returns {string}
+ */
+function footerRight(state, surface) {
+  const elapsed = Math.max(1, Math.round((Date.now() - surface.startedAt) / 1000));
+  const done = Number(state.done) || 0;
+  const total = Number(state.total) || surface.sizeHint || 0;
+  if (done > 0 && total > 0) {
+    const bps = done / elapsed;
+    const left = Math.max(0, (total - done) / (bps || 1));
+    return `ETA ${left >= 1 ? `${Math.round(left)}s` : "<1s"}`;
+  }
+  return `${elapsed}s`;
 }
 
 /**
