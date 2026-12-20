@@ -1056,3 +1056,66 @@ test("a rate-limited resolver is reported as busy, not as a broken link", async 
   const owner = calls("sendMessage").find((call) => call.params.chat_id === config.ownerId);
   assert.match(owner.params.text, /BUSY/);
 });
+
+test("the relay probe tells the owner whether 2 GB is really live", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  const { relayProbe } = await import("../tgcloud/lib/relay.js");
+  setup();
+
+  const savedUrl = config.relayUrl;
+  const savedSecret = config.relaySecret;
+  try {
+    config.relayUrl = "";
+    assert.equal((await relayProbe()).configured, false);
+
+    config.relayUrl = "https://relay.test";
+    config.relaySecret = "s3cr3t";
+    stub.world.config.relay = { status: 200, body: { ok: true, mtproto: true, max_mb: 2000 } };
+    const live = await relayProbe();
+    assert.equal(live.online, true);
+    assert.equal(live.mtproto, true);
+    assert.equal(live.maxMb, 2000);
+    const call = stub.world.http.find((entry) => String(entry.url).endsWith("/relay/health"));
+    assert.equal(call.headers["x-relay-secret"], "s3cr3t");
+
+    stub.world.config.relay = { status: 200, body: { ok: true, mtproto: false, reason: "MT_API_ID is missing", max_mb: 2000 } };
+    const off = await relayProbe();
+    assert.equal(off.online, true);
+    assert.equal(off.mtproto, false);
+    assert.match(off.reason, /MT_API_ID/);
+
+    stub.world.config.relay = { status: 403, body: { ok: false, error: "forbidden" } };
+    const forbidden = await relayProbe();
+    assert.match(forbidden.reason, /secret rejected/);
+  } finally {
+    config.relayUrl = savedUrl;
+    config.relaySecret = savedSecret;
+    stub.world.config.relay = null;
+  }
+});
+
+test("/diag shows the relay verdict, not just whether a URL is set", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  setup();
+  const savedUrl = config.relayUrl;
+  try {
+    config.relayUrl = "";
+    await messageHandler({ ...MESSAGE, text: "/diag" }, { update: { message: MESSAGE } });
+    assert.ok(
+      calls("sendMessage").some((call) => /relay: off/.test(String(call.params.text ?? ""))),
+      "no relay -> honest refusal line",
+    );
+
+    stub.world.calls.length = 0;
+    config.relayUrl = "https://relay.test";
+    stub.world.config.relay = { status: 200, body: { ok: true, mtproto: true, max_mb: 2000 } };
+    await messageHandler({ ...MESSAGE, text: "/diag" }, { update: { message: MESSAGE } });
+    assert.ok(
+      calls("sendMessage").some((call) => /relay: reachable — MTProto up to 2000 MB/.test(String(call.params.text ?? ""))),
+      "relay alive -> the number is quoted",
+    );
+  } finally {
+    config.relayUrl = savedUrl;
+    stub.world.config.relay = null;
+  }
+});

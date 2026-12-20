@@ -80,3 +80,61 @@ export async function relayUpload(input) {
   }
   return { ok: true, status: response.status, maxMb: Number(body?.max_mb) || relayMaxMb() };
 }
+
+/**
+ * Is the relay alive, and is its MTProto transport usable?
+ *
+ * `relayUrl` being set proves nothing — the worker may be asleep, the secret
+ * may be wrong, or Pyrogram may be installed without api_id. One GET answers it.
+ * @returns {Promise<{configured: boolean, online: boolean, mtproto: boolean,
+ *   maxMb: number, reason?: string}>}
+ */
+export async function relayProbe() {
+  if (!relayConfigured()) return { configured: false, online: false, mtproto: false, maxMb: relayMaxMb() };
+
+  const base = String(config.relayUrl ?? "").trim().replace(/\/+$/, "");
+  const endpoint = `${base.endsWith("/relay") ? base.slice(0, -6) : base}/relay/health`;
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        ...(config.relaySecret ? { "x-relay-secret": config.relaySecret } : {}),
+      },
+      signal: timeoutSignal(8000),
+    });
+  } catch (error) {
+    return {
+      configured: true,
+      online: false,
+      mtproto: false,
+      maxMb: relayMaxMb(),
+      reason: `unreachable — ${String(error?.message ?? error)}`,
+    };
+  }
+
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (response.status === 403) {
+    return { configured: true, online: true, mtproto: false, maxMb: relayMaxMb(), reason: "secret rejected (403)" };
+  }
+  if (response.status === 404) {
+    return { configured: true, online: true, mtproto: false, maxMb: relayMaxMb(), reason: "relay disabled on the worker (404)" };
+  }
+  if (!response.ok) {
+    return { configured: true, online: true, mtproto: false, maxMb: relayMaxMb(), reason: `HTTP ${response.status}` };
+  }
+  return {
+    configured: true,
+    online: true,
+    mtproto: body?.mtproto === true,
+    maxMb: Number(body?.max_mb) || relayMaxMb(),
+    reason: body?.mtproto === true ? undefined : String(body?.reason ?? "MTProto is not configured"),
+  };
+}

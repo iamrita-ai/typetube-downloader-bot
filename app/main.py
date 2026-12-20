@@ -188,9 +188,38 @@ def build_web_app(settings: Settings, bot: Bot, dp: Dispatcher, ctx: AppContext)
             status=202,
         )
 
+    async def relay_health(request: web.Request) -> web.Response:
+        """GET /relay/health — can this worker actually carry a 2000 MB upload?
+
+        Answers the one question the Serverless bot cannot answer alone: is the
+        MTProto transport live, and how big a file will it take. Same secret as
+        ``POST /relay``; no secret leaks in the reply.
+        """
+        secret = settings.relay_secret.get_secret_value() if settings.relay_secret else ""
+        if not secret:
+            return web.json_response({"ok": False, "error": "relay is disabled"}, status=404)
+        if not secrets.compare_digest(request.headers.get("x-relay-secret", ""), secret):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+
+        uploader = uploader_from_env(settings.bot_token.get_secret_value())
+        if settings.mt_api_id:
+            uploader.api_id = settings.mt_api_id
+        if settings.mt_api_hash:
+            uploader.api_hash = settings.mt_api_hash.get_secret_value()
+        uploader.max_bytes = settings.mt_max_mb * MB
+        return web.json_response(
+            {
+                "ok": True,
+                "mtproto": uploader.available,
+                "reason": None if uploader.available else uploader.available_reason(),
+                "max_mb": settings.mt_max_mb,
+            }
+        )
+
     app.router.add_get("/", landing)
     app.router.add_get(settings.health_path, health)
     app.router.add_get("/health", health)
+    app.router.add_get("/relay/health", relay_health)
     app.router.add_post("/relay", relay)
     return app
 

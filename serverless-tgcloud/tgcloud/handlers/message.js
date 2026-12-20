@@ -213,10 +213,13 @@ export default async function handler(message, ctx) {
 
   if (text === "/diag") {
     if (!isOwner(userId)) return { skipped: "owner only" };
-    const { relayConfigured, relayMaxMb } = await import("../lib/relay.js");
-    const relayLine = relayConfigured()
-      ? `relay: on — up to ${relayMaxMb()} MB over MTProto`
-      : "relay: off — large files are refused honestly";
+    const { relayProbe } = await import("../lib/relay.js");
+    const relay = await relayProbe();
+    const relayLine = !relay.configured
+      ? "relay: off — large files are refused honestly"
+      : relay.online && relay.mtproto
+        ? `relay: reachable — MTProto up to ${relay.maxMb} MB ✅`
+        : `relay: set but ${relay.reason ?? "not ready"} ❌`;
     await api.sendMessage({
       chat_id: chatId,
       text: `${await selfCheck("https://www.youtube.com/watch?v=dQw4w9WgXcQ")}\n${relayLine}`,

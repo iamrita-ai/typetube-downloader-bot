@@ -23,8 +23,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - A rate-limited resolver is reported as **"the resolver is busy — try again in a
   minute"** (`code: BUSY`) instead of "could not read that link".
 
+### Added (the 2 GB path now reports its own health)
+
+- **`GET /relay/health`** on the worker: `{ok, mtproto, reason, max_mb}` — the one question an
+  isolate cannot answer alone. Same `X-Relay-Secret` as `POST /relay`, no credential ever echoed.
+- **`relayProbe()`** in the bot: `/diag` now says `relay: reachable — MTProto up to 2000 MB ✅`,
+  `relay: set but MT_API_ID is missing ❌`, `secret rejected (403)`, or `unreachable — …`
+  instead of merely echoing that a URL is configured.
+- 4 endpoint tests (`tests/test_relay_endpoint.py`) + 2 flow tests → **83 JS checks, 98 Python**.
+
 ### Documented (no false promises)
 
+- `docs/MTProto_2GB.md` §2c compares the cited repo module by module: it is a Docker/Render
+  Python service (78 files, zero JS) whose MTProto uploader is already ported here; §2d gives the
+  three commands that prove the relay works end to end.
 - `docs/MTProto_2GB.md` §2b answers "why not put `API_ID`/`API_HASH` in the
   tgcloud environment": the CLI has no env store (12 commands, listed) and MTProto
   is TCP, which an isolate cannot open. TypeTube's public key-less tier is a
@@ -32,7 +44,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   reachable from Serverless either — only the HTTP API is, with or without a key.
 - `.env.example` now documents `MT_API_ID`, `MT_API_HASH`, `MT_MAX_MB`,
   `RELAY_SECRET` for the worker, where those values actually work.
-- 81 JavaScript checks (was 76).
+- 83 JavaScript checks (was 76), 98 Python.
 
 ### Added (any file, many links, Google Drive, and a real 2 GB path)
 

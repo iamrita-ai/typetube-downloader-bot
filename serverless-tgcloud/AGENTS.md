@@ -70,7 +70,7 @@ lib/owner.js                owner-only alerts
 ## Before you push
 
 ```bash
-npm test                                    # 81 checks, stub sdk, no network
+npm test                                    # 83 checks, stub sdk, no network
 npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
 npx tgcloud push                            # plain push: deploys handlers, tasks, lib
 npx tgcloud webhook                         # expect: in sync
