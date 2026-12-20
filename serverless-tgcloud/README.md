@@ -23,6 +23,8 @@ built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 | Images, zip, pdf, apk — any file the source offers | ✅ | Auto-classified: photo ≤ 9 MB, everything else as a document |
 | Several links at once, or a `.txt` of links | ✅ | Serial queue with `/queue`, `/cancel`, `/continue` and pause/drop buttons |
 | Google Drive / Docs / Sheets / Slides | ✅ | Direct-download URL + export links; folders refused with a sentence |
+| **Any direct file link** (`…m4b`, `…zip`, `…jpg` on any host) | ✅ | `lib/direct.js` probes the URL and delivers it — no resolver involved |
+| Unknown CDN with no extension | ✅ | after the resolver fails, the content type is sniffed and real bytes are delivered |
 | Files up to **19 MB** | ✅ instant | Delivered by URL: Telegram downloads it, we move zero bytes |
 | Files **19–28 MB** | ✅ slower | Streamed through the isolate and uploaded as bytes |
 | Files above **28 MB** | ⚙️ opt-in | With `relayUrl` set they go to the worker and are uploaded over MTProto (2000 MB) — [`docs/MTProto_2GB.md`](../docs/MTProto_2GB.md) |
@@ -37,6 +39,7 @@ built-in Bot API, the built-in KV store, background tasks and outbound `fetch`.
 | A second resolve engine when the key dies | ✅ | `typetubeKeyAlt` + `fallbackResolvers` (same `/resolve` protocol) |
 | yt-dlp / ffmpeg / aria2 as a fallback | ❌ | Needs a process and a disk — impossible in a V8 isolate, even as a "fallback" |
 | Rich UI: start picture, inline menu, panels, cancel | ✅ | `startImageFileId` + `h:` callbacks |
+| Works without an API key | ⚙️ best effort | tries the HTTP API anonymously; the key-less public tier itself is TAP-over-TCP, which an isolate cannot open |
 | Progress widget drawn in the bubble | ✅ | Bot API 10.4 `sendWidget` + `editMessageWidgetData`, with GIF/text fallback |
 | Video thumbnails + quality picker | ✅ | the source artwork travels with the file |
 | ETA GIF during download and upload | ✅ optional | Uses a `file_id` you upload once (`/gifid`) |
@@ -221,6 +224,18 @@ caption `/fileid`, copy the id into `startImageFileId` / `gifDownloadFileId` /
 `gifUploadFileId` — a set `file_id` wins over the URL. A stale or foreign id is
 caught and the bot falls back to the text menu, so the config can never break
 `/start`.
+
+### Links that are just files
+
+A link like `https://host/d/<token>/audiobook.m4b` is not a "platform": it is the
+file. `lib/direct.js` recognises media/archive extensions, probes the URL (HEAD,
+then a one-byte ranged GET), reads `content-type` and `content-disposition`, and
+delivers it with the right method — audio for `.m4b`, video for `.mp4`, a document
+for `.zip`, a photo for `.jpg`. One file, one format, so it starts immediately.
+
+If a URL has no extension at all, the same sniff runs **after** the resolver says
+no: an unknown CDN that answers with bytes is still delivered, and a `text/html`
+answer is never mistaken for a file.
 
 ### The queue
 

@@ -35,6 +35,7 @@ lib/widget.js               HTML progress widget (sendWidget + editMessageWidget
 lib/progress.js             the card itself (MB, %, speed, ETA, elapsed)
 lib/queue.js                KV queue: items, states, /cancel /continue
 lib/googledrive.js          Drive/Docs links -> direct download URLs
+lib/direct.js               links that ARE files (any CDN): probe + deliver
 lib/relay.js                opt-in POST to the worker for >28 MB (MTProto, 2 GB)
 lib/jobs.js                 KV heartbeat/state per download (job:<id>)
 lib/rich.js                 rich messages + styled/disabled buttons (+fallbacks)
@@ -69,7 +70,7 @@ lib/owner.js                owner-only alerts
 ## Before you push
 
 ```bash
-npm test                                    # 76 checks, stub sdk, no network
+npm test                                    # 81 checks, stub sdk, no network
 npx tgcloud run handlers/message '{"chat":{"id":1},"from":{"id":1},"text":"/start"}'
 npx tgcloud push                            # plain push: deploys handlers, tasks, lib
 npx tgcloud webhook                         # expect: in sync

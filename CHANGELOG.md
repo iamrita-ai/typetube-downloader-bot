@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased] — Telegram Serverless only (v2)
 
+### Fixed (links that point straight at a file now work)
+
+- **`du2.devuploads.com/d/<token>/Stuart_Bray_-_Broken_.m4b` and friends.**
+  A URL that *is* the file is no longer sent to a resolver: `lib/direct.js` spots
+  known media/archive extensions, probes the URL (HEAD, then a one-byte ranged
+  GET), reads `content-type`/`content-disposition`, and hands the file to the
+  normal pipeline with the right method (`sendAudio` for `.m4b`, `sendVideo`,
+  `sendPhoto`, `sendDocument`). A single-file link is delivered immediately —
+  there is no format to choose.
+- The same sniff runs as a **fallback after a failed resolve**, so an unknown CDN
+  that answers with real bytes (a signed `.mp4`, a `.zip` behind a token) is
+  delivered instead of refused. `text/html` is never mistaken for a file.
+- Keyless attempt: with no `typetubeKey` the bot now tries the HTTP API
+  anonymously (`typetubeKeyless`) before reporting `NO_KEY`.
+- A rate-limited resolver is reported as **"the resolver is busy — try again in a
+  minute"** (`code: BUSY`) instead of "could not read that link".
+
+### Documented (no false promises)
+
+- `docs/MTProto_2GB.md` §2b answers "why not put `API_ID`/`API_HASH` in the
+  tgcloud environment": the CLI has no env store (12 commands, listed) and MTProto
+  is TCP, which an isolate cannot open. TypeTube's public key-less tier is a
+  **TAP socket** (`tap://…:8443`), so its 60/min · 1500/day allowance is not
+  reachable from Serverless either — only the HTTP API is, with or without a key.
+- `.env.example` now documents `MT_API_ID`, `MT_API_HASH`, `MT_MAX_MB`,
+  `RELAY_SECRET` for the worker, where those values actually work.
+- 81 JavaScript checks (was 76).
+
 ### Added (any file, many links, Google Drive, and a real 2 GB path)
 
 - **Every file type.** Streams are classified (`lib/media.js#classify`) and sent

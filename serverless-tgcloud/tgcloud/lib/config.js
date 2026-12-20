@@ -24,6 +24,8 @@ export const config = {
   typetubeKeyAlt: "",
   /** Origin for the second key (leave "" to reuse typetubeBase). */
   typetubeBaseAlt: "",
+  /** Try the HTTP API anonymously when no key is set (costs one request). */
+  typetubeKeyless: true,
   //
   //  Any number of extra resolvers that speak the same `GET /resolve?url=` JSON
   //  (a self-hosted TypeTube instance, a mirror, a friend's API):

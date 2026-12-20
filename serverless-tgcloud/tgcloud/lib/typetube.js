@@ -98,6 +98,11 @@ export function resolverChain() {
   const chain = [];
   if (keyUsable(config.typetubeKey)) {
     chain.push({ name: "typetube", base: config.typetubeBase, key: config.typetubeKey });
+  } else if (config.typetubeKeyless !== false) {
+    // No key configured: still try the HTTP API anonymously. If the service
+    // allows public traffic it just works; if it answers 401 we report NO_KEY
+    // exactly as before. Costs one request and can only help.
+    chain.push({ name: "typetube-public", base: config.typetubeBase, key: "" });
   }
   if (keyUsable(config.typetubeKeyAlt)) {
     chain.push({
@@ -184,6 +189,10 @@ export async function resolveMedia(url) {
     last = { code: result.code, message: result.message, status: result.status };
   }
 
+  // A rate-limited resolver is not a broken link — say so, and say when.
+  if (last.status === 429 || /RATE_LIMIT|TOO_MANY|BUSY/i.test(String(last.code))) {
+    return { ok: false, code: "BUSY", message: "the resolver is rate-limiting this bot", status: 429, tried };
+  }
   return { ok: false, ...last, tried };
 }
 
@@ -248,7 +257,7 @@ function totalFromRange(response) {
 export async function selfCheck(sampleUrl) {
   const chain = resolverChain();
   const lines = ["<b>Diagnostics</b>"];
-  lines.push(`key: ${hasKey() ? "present" : "missing"}`);
+  lines.push(`key: ${hasKey() ? "present" : "none — trying the public tier"}`);
   lines.push(`engine chain: ${chain.length ? chain.map((engine) => engine.name).join(" → ") : "none"}`);
   if (chain.length === 0) {
     lines.push("resolve: NO_KEY — nothing is configured");

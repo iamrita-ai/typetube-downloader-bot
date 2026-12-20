@@ -212,10 +212,11 @@ export function classify(stream) {
  */
 function documentLabel(stream) {
   const kind = classify(stream);
+  const icon = kind === "video" ? "🎬" : kind === "audio" ? "🎵" : kind === "image" ? "🖼" : "📄";
   const name = String(stream?.filename ?? stream?.name ?? "").trim();
   const mime = String(stream?.mimeType ?? "");
   const pretty = name || mime.split("/").pop() || "file";
-  return `${kind === "image" ? "🖼" : "📄"} ${pretty}`.slice(0, 40);
+  return `${icon} ${pretty}`.slice(0, 40);
 }
 
 function heightOf(stream) {

@@ -69,6 +69,28 @@ If the relay is unreachable, refuses, or `relayUrl` is empty, the bot keeps its 
 behaviour: an honest refusal with the real number (`"This video is 400.0 MB — over
 the 28 MB limit…"`). **No feature is promised that the deployment cannot deliver.**
 
+## 2b · "Just put API_ID / API_HASH in the tgcloud environment"
+
+I checked the platform before answering, because "it should be possible" is not an
+answer. Two independent walls:
+
+| Wall | Evidence |
+|---|---|
+| **No env store.** `npx tgcloud` has exactly these commands: `add, completion, deploy, diff, fetch, init, login, migrate, pull, reset, run, status, tasks, upgrade, webhook`. There is no `env`/`secrets`/`vars` command, and the SDK exposes `db, api, fetch, cache, kv, tasks, InputFile, BotApiError` — no `process.env`. |
+| **No sockets.** MTProto is a *binary protocol over TCP*. The isolate's only outbound capability is `fetch` (HTTP). A `tap://` or `mtproto://` socket cannot be opened, and there is no HTTP gateway that speaks MTProto on your behalf. |
+
+So `API_ID`/`API_HASH` in a Serverless config would have nothing to talk to. They
+belong where they work: **the worker's environment** (already wired — see §1
+above), and the Serverless bot only needs its two relay values.
+
+The same applies to TypeTube's **public, key-less tier**: the `typetube` npm client
+connects to `tap://sg.clusters.typetube.xyz:8443` — a persistent **TAP socket**
+(binary RPC multiplexing), not HTTP. Its 60 resolves/minute, 1500/day per-IP
+allowance is granted on that socket. An isolate cannot open it. What the bot does
+instead: with no key configured it still tries the HTTP API anonymously
+(`typetubeKeyless: true`) — if the service ever allows that, it works, and if it
+answers 401 the bot reports `NO_KEY` exactly as before. No claim beyond that.
+
 ## 3 · Do I actually need a second service?
 
 Only for files above ~28 MB. The Serverless bot is complete without it — that was
@@ -96,7 +118,7 @@ If you would rather not run a second service, the alternatives are:
 
 ```bash
 python -m pytest tests/test_mtproto_uploader.py -q      # 8 checks
-cd serverless-tgcloud && npm test                       # 76 checks (relay included)
+cd serverless-tgcloud && npm test                       # 81 checks (relay included)
 ```
 
 The JavaScript tests cover the relay from the bot's side (configured, refused, and

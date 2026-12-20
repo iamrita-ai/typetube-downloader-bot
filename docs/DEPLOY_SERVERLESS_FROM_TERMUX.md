@@ -82,7 +82,7 @@ you do **not** need today.
 
 ```bash
 npm install            # local dev dependency: @tgcloud/cli
-npm test               # 76 checks, offline, ~1 second
+npm test               # 81 checks, offline, ~1 second
 ```
 
 `npm test` installs a stub `sdk` into `node_modules/sdk` (git-ignored, never
@@ -277,6 +277,9 @@ Test clip
   Slides arrive as docx/xlsx/pptx. Folders cannot be downloaded — the bot says so.
 * **Any file type**: video, audio, images (photos up to ~9 MB, larger ones as
   files), zip, pdf, apk, anything the source offers.
+* **A link that is just a file** (`…/audio.m4b`, `…/pack.zip`, `…/shot.jpg` on any
+  CDN) is downloaded straight away — no format card, because there is only one
+  format. This is the fix for "links to download a file don't work".
 * **Files above 28 MB** are refused with the real number — unless you configured
   the relay ([`MTProto_2GB.md`](MTProto_2GB.md)), in which case they are uploaded
   over MTProto by the worker, up to 2000 MB.

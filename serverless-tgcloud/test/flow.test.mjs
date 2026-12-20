@@ -966,3 +966,93 @@ test("without a relay the 2 GB promise is never made", async () => {
   assert.equal(stub.world.http.filter((call) => String(call.url).includes("/relay")).length, 0);
   assert.match(lastCardText(), /28 MB limit/);
 });
+
+// ---------------------------------------------------------------------------
+// Direct file links (any CDN, no resolver) and the keyless public tier.
+// ---------------------------------------------------------------------------
+
+test("a link that IS the file is downloaded, not resolved", async () => {
+  const url = "https://du2.devuploads.com/d/hpd3ylkz/Stuart_Bray_-_Broken_.m4b";
+  setup();
+  stub.world.config.cdn[url] = { size: 12 * MB, type: "audio/mp4" };
+
+  await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text: url }, {});
+
+  assert.equal(
+    stub.world.http.filter((call) => String(call.url).includes("/resolve")).length,
+    0,
+    "a .m4b on a CDN never goes to a resolver",
+  );
+
+  const task = stub.world.tasks.find((entry) => entry.name === "deliver");
+  assert.ok(task, "the file is handed straight to the delivery task");
+  assert.equal(task.input.choice.kind, "audio");
+  assert.equal(task.input.choice.url, url);
+  assert.equal(task.input.choice.mimeType, "audio/mp4");
+  assert.equal(task.input.choice.filename, "Stuart_Bray_-_Broken_.m4b");
+
+  await deliverTask(task.input, {});
+  const sent = lastCall("sendAudio");
+  assert.ok(sent, "an .m4b arrives as audio");
+  assert.equal(sent.audio, url);
+  assert.match(String(sent.caption), /Stuart Bray/);
+});
+
+test("an unknown CDN without an extension is sniffed after the resolver fails", async () => {
+  const url = "https://cdn.test/stream/abc123xyz";
+  setup({ status: 401, body: null });
+  stub.world.config.cdn[url] = { size: 3 * MB, type: "video/mp4" };
+  stub.world.config.cdn[url].disposition = 'attachment; filename="clip.mp4"';
+
+  await messageHandler({ chat: { id: 42 }, from: { id: 7 }, text: url }, {});
+
+  const task = stub.world.tasks.find((entry) => entry.name === "deliver");
+  assert.ok(task, "the sniff found a real file behind the failed resolve");
+  assert.equal(task.input.choice.kind, "video");
+  assert.equal(task.input.choice.filename, "clip.mp4");
+});
+
+test("a web page is never mistaken for a file", async () => {
+  const { probeDirect, looksLikeFile } = await import("../tgcloud/lib/direct.js");
+  setup();
+  stub.world.config.cdn["https://cdn.test/page"] = { size: 2 * 1024, type: "text/html; charset=utf-8" };
+
+  const probe = await probeDirect("https://cdn.test/page");
+  assert.equal(probe.ok, false);
+  assert.equal(probe.code, "NOT_A_FILE");
+  assert.equal(looksLikeFile("https://www.youtube.com/watch?v=abc"), null, "platform links stay platform links");
+  assert.equal(looksLikeFile("https://x.test/a.zip"), "document");
+  assert.equal(looksLikeFile("https://x.test/a.m4b"), "audio");
+});
+
+test("without a key the bot still tries the public tier", async () => {
+  const { config } = await import("../tgcloud/lib/config.js");
+  const { resolverChain, resolveMedia } = await import("../tgcloud/lib/typetube.js");
+  setup();
+
+  const saved = config.typetubeKey;
+  config.typetubeKey = "tt_replace_with_your_key";
+  try {
+    assert.deepEqual(
+      resolverChain().map((engine) => engine.name),
+      ["typetube-public"],
+      "no key -> the anonymous engine",
+    );
+    const result = await resolveMedia("https://www.youtube.com/watch?v=abc");
+    assert.equal(result.ok, true);
+    const call = stub.world.http.find((entry) => String(entry.url).includes("/resolve"));
+    assert.equal(call.headers["x-api-key"], undefined, "no key is sent when none is configured");
+    assert.equal(call.headers.authorization, undefined);
+  } finally {
+    config.typetubeKey = saved;
+  }
+});
+
+test("a rate-limited resolver is reported as busy, not as a broken link", async () => {
+  setup({ status: 429, body: null });
+  await messageHandler({ ...MESSAGE }, { update: { message: MESSAGE } });
+  const texts = calls("sendMessage").map((call) => String(call.params.text ?? ""));
+  assert.ok(texts.some((text) => /resolver is busy/i.test(text)), "the user is told to try again shortly");
+  const owner = calls("sendMessage").find((call) => call.params.chat_id === config.ownerId);
+  assert.match(owner.params.text, /BUSY/);
+});

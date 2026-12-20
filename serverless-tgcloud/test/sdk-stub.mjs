@@ -211,14 +211,18 @@ export async function fetch(url, init = {}) {
 
   const entry = world.config.cdn[url] ?? {};
   const size = entry.size ?? 0;
+  const meta = {
+    ...(entry.type ? { "content-type": entry.type } : {}),
+    ...(entry.disposition ? { "content-disposition": entry.disposition } : {}),
+  };
 
   if (method === "HEAD") {
-    const headers = size ? { "content-length": String(size) } : {};
+    const headers = { ...(size ? { "content-length": String(size) } : {}), ...meta };
     return new Response({ status: entry.status ?? 200, headers });
   }
 
   if (size === 0) {
-    const headers = entry.contentRange ? { "content-range": entry.contentRange } : {};
+    const headers = { ...(entry.contentRange ? { "content-range": entry.contentRange } : {}), ...meta };
     return new Response({ status: 206, headers, chunks: [new Uint8Array(1)] });
   }
 
@@ -230,7 +234,11 @@ export async function fetch(url, init = {}) {
     chunks.push(new Uint8Array(n).fill(7));
     remaining -= n;
   }
-  return new Response({ status: 200, headers: { "content-length": String(size) }, chunks });
+  return new Response({
+    status: 200,
+    headers: { "content-length": String(size), ...meta },
+    chunks,
+  });
 }
 
 // --- storage ---------------------------------------------------------------

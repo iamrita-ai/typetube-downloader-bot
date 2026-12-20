@@ -42,6 +42,7 @@ import {
   saveQueue,
 } from "../lib/queue.js";
 import { isGoogleDrive, resolveDrive } from "../lib/googledrive.js";
+import { looksLikeFile, resolveDirect } from "../lib/direct.js";
 import { asBytes } from "../lib/bytes.js";
 import { allowRequest, newId, saveSelection } from "../lib/state.js";
 import { resolveMedia, selfCheck } from "../lib/typetube.js";
@@ -277,7 +278,26 @@ export default async function handler(message, ctx) {
     .sendMessage({ chat_id: chatId, text: "🔍 Reading the link…" })
     .catch(() => null);
 
-  const result = isGoogleDrive(url) ? await resolveDrive(url) : await resolveMedia(url);
+  // 1. a URL that *is* the file (….m4b, ….zip, ….jpg) skips the resolvers
+  // 2. otherwise resolve, and fall back to a content-type sniff: unknown CDNs
+  //    answer with bytes, and those bytes deserve to arrive.
+  const directFirst = looksLikeFile(url);
+  let result = directFirst ? await resolveDirect(url) : await resolveMedia(url);
+  let engine = directFirst ? "direct" : "resolver";
+  if (!result.ok && !directFirst) {
+    const sniffed = await resolveDirect(url);
+    if (sniffed.ok) {
+      result = sniffed;
+      engine = "direct";
+    }
+  }
+  if (!result.ok && directFirst) {
+    const viaResolver = await resolveMedia(url);
+    if (viaResolver.ok) {
+      result = viaResolver;
+      engine = "resolver";
+    }
+  }
   if (!result.ok) {
     if (reading?.message_id) {
       await api.deleteMessage({ chat_id: chatId, message_id: reading.message_id }).catch(() => {});
@@ -287,7 +307,10 @@ export default async function handler(message, ctx) {
         ? "⚙️ Downloads are not configured on this bot yet. The owner has been notified."
         : result.code === "DRIVE_FOLDER"
           ? "📁 Google Drive folders cannot be downloaded — open one file and share its link."
-          : "😕 I could not read that link — it may be private, region-locked, or not supported.";
+          : result.code === "BUSY"
+            ? "⏳ The resolver is busy right now. Wait a minute and send the link again."
+            : "😕 I could not read that link — it may be private, region-locked, or not supported.\n" +
+              "<i>Tip: a link that points straight at a file (…m4b, …mp4, …zip) works too.</i>";
     await api.sendMessage({ chat_id: chatId, text: friendly, reply_markup: mainKeyboard(isOwner(userId)) });
     await alertOwner(
       `❌ <b>Resolve failed</b>\nengines: ${escapeHtml(String(result.tried?.map((step) => `${step.engine}=${step.code}`).join(", ")) || "none")}\n` +
@@ -314,6 +337,53 @@ export default async function handler(message, ctx) {
   if (choices.length === 0) {
     await api.sendMessage({ chat_id: chatId, text: "😕 Nothing I can deliver from that link without re-encoding." });
     return { resolved: false, code: "NO_CHOICE" };
+  }
+
+  // A direct file link has exactly one possible format: hand it over at once
+  // instead of asking the user to confirm their own link.
+  if (engine === "direct" && choices.length === 1) {
+    const only = choices[0];
+    const selectionId = newId();
+    await saveSelection({
+      id: selectionId,
+      chatId,
+      userId,
+      url,
+      title: media.title,
+      duration: media.duration,
+      platform: media.platform,
+      thumbnail: media.thumbnail,
+      choices: [{ ...only, index: 0 }].map(({ index: _index, ...rest }) => rest),
+    });
+    if (reading?.message_id) {
+      await api.deleteMessage({ chat_id: chatId, message_id: reading.message_id }).catch(() => {});
+    }
+    await tasks.enqueue("deliver", {
+      chatId,
+      messageId: null,
+      userId,
+      title: media.title,
+      duration: 0,
+      platform: media.platform,
+      thumbnail: "",
+      sourceUrl: url,
+      selectionId,
+      index: 0,
+      choice: {
+        kind: only.kind,
+        label: only.label ?? "",
+        url: only.url,
+        mimeType: only.mimeType,
+        filename: only.filename,
+        height: only.height ?? null,
+        hasAudio: only.hasAudio !== false,
+      },
+      limits: { urlMaxMb: config.urlDeliveryMaxMb, bufferMaxMb: config.bufferMaxMb },
+      attempt: 0,
+      jobId: null,
+      watched: false,
+    });
+    return { resolved: true, engine: "direct", kind: only.kind, auto: true };
   }
 
   const selectionId = newId();
